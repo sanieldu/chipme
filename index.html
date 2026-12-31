@@ -5,17 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>chipme</title>
   <meta name="description" content="A tiny poker buy-in counter and settle-up ledger." />
-  <meta name="theme-color" content="#0c0a09" />
+  <meta name="theme-color" content="#0a0a0c" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0a0a0c" media="(prefers-color-scheme: dark)" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='44' fill='%23efebe4' stroke='%232a2230' stroke-width='6'/><circle cx='50' cy='50' r='26' fill='none' stroke='%232a2230' stroke-width='6' stroke-dasharray='10 10'/></svg>" />
-  <link rel="preload" href="fonts/red-hat-display.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Recursive:slnt,wght,CASL,CRSV,MONO@-15..0,300..800,0..1,0..1,0..1&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <button class="brand" id="brand" aria-label="chipme home">chipme</button>
+    <button class="brand" id="brand" aria-label="chipme home">
+      <span class="brand-chip" aria-hidden="true"></span>chipme
+    </button>
   </header>
 
-  <div id="stage"><canvas id="gl" aria-hidden="true"></canvas><div id="hud"></div></div>
   <main id="app" class="app"></main>
 
   <div id="fx" class="fx" aria-hidden="true"></div>
@@ -26,6 +30,5 @@
   <script src="chips.js"></script>
   <script src="settle.js"></script>
   <script src="app.js"></script>
-  <script type="module" src="stage.js" id="stageJs"></script>
 </body>
 </html>

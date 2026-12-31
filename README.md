@@ -1,12 +1,12 @@
 # chipme ♠
 
-A minimal poker buy-in counter and settle-up ledger. No build step, no backend: `index.html`, `styles.css`, `chips.js`, `settle.js`, `app.js` and `stage.js` (the 3D table, drawn with the bundled copy of three.js in `vendor/`). Its leather, velvet and walnut are CC0 scans from Poly Haven in `textures/`. Fonts are bundled in `fonts/`, so nothing loads from other sites.
+A minimal poker buy-in counter and settle-up ledger. No build step, no backend: `index.html`, `styles.css`, `chips.js`, `settle.js` and `app.js`.
 
 ## Features
 - Setup is four short screens, one question each: who's playing (a drawn table, one seat per friend), the buy-in ($20, $25, $50 or the purple C chip for any amount), the blinds, and the chips; a row of steps on top shows the answers and steps back to any of them
 - Pick the blinds (10¢/20¢ up to $2/$5, or custom), then the chips your set has: the ones the blinds need are always in, and you choose the rest (such as $2 and $5), type in the highest chip and add any other value your set has (a $3 or $50 chip)
 - Get the chips to hand each player, counted by the optimiser in `chips.js` (below), plus the totals for the table and a warning for short stacks
-- The game is played on a 3D table: each player's tower is the actual chips they bought. Buy-ins drop on, busts topple, cash-outs lift away. Tap a tower or name to rebuy, cash out or bust; Players and Ledger tabs hold the lists. Without WebGL the table is drawn flat
+- The game screen follows Apple Sports' live-game layout: the money in play (everything bought in, less early cash-outs) as a big score with a game clock, then Table, Players and Ledger tabs; tap a seat to rebuy, cash out or bust that player, and the ledger reads as a play-by-play feed
 - Rebuy for the same, more or less than the buy-in; bust players out and buy them back in
 - Cash out one player mid-game: count just their stack, their result is fixed and they're settled with everyone at the end
 - The chipme logo opens a home screen with the saved game, to resume it or start a new one
