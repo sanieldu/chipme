@@ -88,16 +88,36 @@
   const C = (x) => Math.round(x * 100);   // dollars -> whole cents
   // every amount someone types: above $0 and at most $10,000; anything over $1,000 is confirmed first
   const MAX_AMOUNT = 10000, BIG_AMOUNT = 1000;
+  const MAX_STACK = 1000000;   // one player can win everyone's buy-ins, so a stack can be far bigger
   function amountProblem(v, what = "an amount") {
     if (!(v > 0)) return `Enter ${what} above $0`;
     if (v > MAX_AMOUNT) return `${money(MAX_AMOUNT)} is the most chipme takes`;
     return null;
   }
+  // Leaving a field applies what was typed, which redraws the screen. If that happens between
+  // pressing and releasing a button, the tap is lost, so those edits wait for the tap to land.
+  const edits = new Map();   // key -> { run, timer }
+  let pressing = false;
+  function laterEdit(key, run, ms = 0) {
+    const was = edits.get(key); if (was) clearTimeout(was.timer);
+    const e = { run };
+    e.timer = setTimeout(() => { if (pressing) return; edits.delete(key); run(); }, ms);
+    edits.set(key, e);
+  }
+  function flushEdits() {
+    const all = [...edits.values()]; edits.clear();
+    all.forEach((e) => { clearTimeout(e.timer); e.run(); });
+  }
+  addEventListener("pointerdown", () => { pressing = true; }, true);
+  ["pointerup", "pointercancel"].forEach((t) => addEventListener(t, () => setTimeout(() => { pressing = false; flushEdits(); }, 0), true));
+  // just before any button acts, so it always sees the latest numbers
+  addEventListener("click", (e) => { if (e.target.closest?.("button")) flushEdits(); }, true);
+
   const player = (id) => state.players.find((p) => p.id === id);
   const totalIn = (pid) => state.log.filter((l) => l.pid === pid && (l.type === "buyin" || l.type === "rebuy")).reduce((a, l) => a + l.amount, 0);
   const totalOut = (pid) => state.log.filter((l) => l.pid === pid && l.type === "cashout").reduce((a, l) => a + l.amount, 0);
   // money in play: everything bought in, less what players took home when they cashed out early
-  const inPlay = () => state.players.reduce((a, p) => a + totalIn(p.id) - totalOut(p.id), 0);
+  const inPlay = () => cents(state.players.reduce((a, p) => a + totalIn(p.id) - totalOut(p.id), 0));
   const seated = (p) => !p.busted && !p.left;
   const entries = (pid) => state.log.filter((l) => l.pid === pid && (l.type === "buyin" || l.type === "rebuy")).length;
   const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -520,16 +540,21 @@
     app.innerHTML = `${crumbsHTML(step)}${body}${bar ? `<div class="bar"><div class="bar-inner">${bar}</div></div>` : ""}`;
 
     app.querySelectorAll(".crumb").forEach((c) => c.onclick = () => { if (c.dataset.step !== step) toStep(c.dataset.step); });
-    const nx = $("#next"); if (nx) nx.onclick = () => toStep("buyin");
+    const nx = $("#next"); if (nx) nx.onclick = () => { if (!$("#nameIn")?.value.trim() || seatTyped()) toStep("buyin"); };
 
+    // seats whoever is in the name box; false if they can't be
+    const seatTyped = () => {
+      const name = $("#nameIn").value.trim();
+      if (state.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) { toast(`${name} is already at the table`); return false; }
+      commit((s) => s.players.push(newPlayer(name)));
+      return true;
+    };
     const af = $("#addForm");
     if (af) af.onsubmit = (e) => {
       e.preventDefault();
       const name = $("#nameIn").value.trim();
       if (!name) { if (state.players.length >= 2) toStep("buyin"); return; }
-      if (state.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) return toast(`${name} is already at the table`);
-      commit((s) => s.players.push(newPlayer(name)));
-      $("#nameIn").focus();
+      if (seatTyped()) $("#nameIn").focus();
     };
     app.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => commit((s) => { s.players = s.players.filter((p) => p.id !== b.dataset.rm); }));
     animateSeats();
@@ -578,6 +603,7 @@
       toStep("chips");
     };
 
+    let applyTop = () => true;
     if (step === "chips") {
       const dn = $("#denoms");
       if (dn) dn.onclick = (e) => {
@@ -597,11 +623,14 @@
       };
       const saveSet = (next) => commit((s) => { s.chips = { key: `${bl.sb}/${bl.bb}`, set: [...new Set(next)].sort((a, c) => a - c) }; });
       const tc = $("#topChip");
-      if (tc) tc.onchange = () => {
-        const { required } = chipOptions(bl);
+      applyTop = () => {   // true unless the typed value can't be used
+        const set = chipSetFor(bl), { required } = chipOptions(bl);
+        if (Math.round(parseFloat(tc.value) * 100) === set[set.length - 1]) return true;
         const top = chipValue(tc, required[required.length - 1]);
-        if (top) saveSet([...chipSetFor(bl).filter((x) => x < top), top, ...required]);
+        if (top) saveSet([...set.filter((x) => x < top), top, ...required]);
+        return !!top;
       };
+      tc.onchange = () => laterEdit("top", () => { if (tc.isConnected) applyTop(); });
       const oc = $("#otherChip");
       if (oc) oc.onclick = () => { otherChipOpen = true; render(); $("#addChip")?.focus(); };
       const cf = $("#chipFields");
@@ -621,6 +650,7 @@
 
     const st = $("#start");
     if (st) st.onclick = () => {
+      if (!applyTop()) return;   // a highest chip typed but not yet applied
       go((s) => {
         tableTab = "table";
         s.stage = "table";
@@ -844,6 +874,8 @@
     app.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
       const l = state.log.find((x) => x.id === b.dataset.del);
       const p = player(l.pid);
+      if ((l.type === "buyin" || l.type === "rebuy") && inPlay() - l.amount < 0)
+        return toast("More has been cashed out than that would leave. Delete the cash-out first", false, 4200);
       commit((s) => {
         s.log = s.log.filter((x) => x.id !== l.id);
         replayStatus(s, l.pid);
@@ -863,7 +895,7 @@
     }
     pendingBust = { id: p.id, at: now };
     clearTimeout(pendingTimer);
-    pendingTimer = setTimeout(() => { pendingBust = null; render(); }, 3000);
+    pendingTimer = setTimeout(() => { pendingBust = null; if (state.stage === "table" && !home) render(); }, 3000);
     render();
   }
   function bust(p) {
@@ -906,7 +938,7 @@
   }
 
   let boardShown = false;
-  let typing = null; const pendingStacks = new Map();   // the stack being typed, kept as typed while the screen redraws
+  let typing = null;   // the stack being typed, kept as typed while the screen redraws
   function renderSettle() {
     const { rows, missing, tin, tout, diff, diffC, balanced, canSettle, approved } = computeSettle();
     const transfers = canSettle ? transfersFor(rows) : [];
@@ -915,8 +947,8 @@
     const top = ranked[0], bottom = ranked[ranked.length - 1];
     const growBars = canSettle && !boardShown;   // the bars draw once, when the board first appears
     boardShown = canSettle;
-    const counted = rows.filter((r) => r.counted).length || rows.length;
-    const saved = !!state.savedId;
+    const live = rows.filter((r) => r.counted).length, counted = live || rows.length;
+    const saved = isSaved(), stale = !!state.savedId && !saved;
 
     let balHTML;
     if (missing.length) {
@@ -926,8 +958,8 @@
     } else {
       const each = Math.abs(diffC) / counted / 100;
       balHTML = `<div class="balance off"><span class="icon">▲</span><div class="grow"><strong>Off by ${money(Math.abs(diff))}, ${diff > 0 ? "too many chips" : "chips missing"}</strong>
-        <span class="muted"><span class="mono">${money(tout)}</span> counted against <span class="mono">${money(tin)}</span> bought in. Recount, or split the difference.</span>
-        <label class="row"><input type="checkbox" id="anyway" ${approved ? "checked" : ""}/> Settle anyway: ${diff > 0 ? "take" : "share"} ${money(Math.abs(diff))} ${diff > 0 ? "from" : "across"} the ${counted} counted stack${counted === 1 ? "" : "s"} (about ${money(each)} each, to the cent)</label></div></div>`;
+        <span class="muted"><span class="mono">${money(tout)}</span> counted against <span class="mono">${money(tin)}</span> bought in. ${live ? "Recount, or split the difference." : "Nobody is left at the table to count. If someone still has chips, go back and undo their bust, or fix the ledger."}</span>
+        <label class="row"><input type="checkbox" id="anyway" ${approved ? "checked" : ""}/> Settle anyway: ${diff > 0 ? "take" : "share"} ${money(Math.abs(diff))} ${diff > 0 ? "from" : "across"} ${live ? `the ${counted} counted stack${counted === 1 ? "" : "s"}` : `all ${counted} players`} (about ${money(each)} each, to the cent)</label></div></div>`;
     }
 
     app.innerHTML = `
@@ -978,14 +1010,14 @@
           </div>`, 5)}
 
         ${sec("Save", saved
-          ? `<p class="muted lead-in">Saved under Past games on the home screen.</p><button class="btn small" id="saveGame2">Save changes</button>`
-          : `<p class="muted lead-in">Save keeps the date, blinds, players, buy-ins and results on this device, under Past games.</p>
+          ? `<p class="muted lead-in">Saved under Past games on the home screen.</p>`
+          : `<p class="muted lead-in">${stale ? "This game changed since you saved it. Saving again updates the copy under Past games." : ""}</p><p class="muted lead-in">Save keeps the date, blinds, players, buy-ins and results on this device, under Past games.</p>
              <button class="btn small ghost danger" id="newGame2">Start a new game without saving</button>`, 6)}` : ""}
 
       <div class="bar"><div class="bar-inner">
         <button class="btn" id="back">Back to table</button>
         ${canSettle && !saved
-          ? `<button class="btn primary grow" id="saveGame">Save game</button>`
+          ? `<button class="btn primary grow" id="saveGame">${stale ? "Save changes" : "Save game"}</button>`
           : `<button class="btn ${saved ? "primary" : ""} grow" id="newGame">New game</button>`}
       </div></div>`;
 
@@ -996,7 +1028,7 @@
       if (txt !== "") {
         v = Number(txt);
         if (!Number.isFinite(v) || v < 0) { if (!live) toast("Enter a stack of $0 or more"); return; }
-        if (v > MAX_AMOUNT) { if (!live) toast(`${money(MAX_AMOUNT)} is the most chipme takes`); return; }
+        if (v > MAX_STACK) { if (!live) toast(`${money(MAX_STACK)} is the most chipme takes`); return; }
         v = cents(v);
       }
       const p = player(id);
@@ -1016,16 +1048,7 @@
       if (!wasBalanced && computeSettle().balanced) confetti();
     };
     // each field waits on its own timer, so typing in one never drops another's number
-    const queueStack = (id, raw, live, ms) => {
-      const was = pendingStacks.get(id); if (was) clearTimeout(was.timer);
-      const run = () => { pendingStacks.delete(id); if (state.stage === "settle") applyStack(id, raw, live); };
-      pendingStacks.set(id, { run, timer: setTimeout(run, ms) });
-    };
-    const flushStacks = () => {
-      const all = [...pendingStacks.values()];
-      all.forEach((x) => { clearTimeout(x.timer); x.run(); });
-      return all.length > 0;
-    };
+    const queueStack = (id, raw, live, ms) => laterEdit("stack:" + id, () => { if (state.stage === "settle") applyStack(id, raw, live); }, ms);
     app.querySelectorAll("[data-final]").forEach((inp) => {
       const id = inp.dataset.final;
       inp.oninput = () => {
@@ -1038,7 +1061,7 @@
         if (e.key !== "Enter") return;
         e.preventDefault();
         const all = [...app.querySelectorAll("[data-final]")], next = all[all.indexOf(inp) + 1];
-        inp.blur(); queueStack(id, inp.value, false, 0); flushStacks();
+        inp.blur(); queueStack(id, inp.value, false, 0); flushEdits();
         if (next) app.querySelector(`[data-final="${next.dataset.final}"]`)?.focus();
       };
     });
@@ -1049,16 +1072,20 @@
     }
     const any = $("#anyway"); if (any) any.onchange = () => commit((s) => { s.settleAnyway = any.checked ? diffC : false; });
     const cp = $("#copy"); if (cp) cp.onclick = () => copySummary(transfers, ranked);
-    [$("#saveGame"), $("#saveGame2")].forEach((b) => { if (b) b.onclick = () => {
-      if (flushStacks()) { const again = $("#" + b.id); if (again) again.click(); return; }   // save what was just typed
-      saveGame(rows, transfers, tin);
-    }; });
-    $("#back").onclick = () => { flushStacks(); go((s) => { s.stage = "table"; }); };
+    [$("#saveGame")].forEach((b) => { if (b) b.onclick = saveGame; });
+    $("#back").onclick = () => go((s) => { s.stage = "table"; });
     [$("#newGame"), $("#newGame2")].forEach((b) => { if (b) b.onclick = confirmReset; });
   }
 
+  // what a saved game was saved with, to tell when it has changed since
+  const gameSig = () => JSON.stringify([state.settleAnyway, state.log.map((l) => l.id), state.players.map((p) => [p.id, p.busted, !!p.left, p.final])]);
+  const isSaved = () => !!state.savedId && (!state.savedSig || state.savedSig === gameSig());
+
   // one finished game, as kept under Past games
-  function saveGame(rows, transfers, tin) {
+  function saveGame() {
+    const { rows, tin, canSettle } = computeSettle();   // worked out afresh: a stack may have just changed
+    if (!canSettle) return toast("The count changed. Check the balance, then save");
+    const transfers = transfersFor(rows);
     const ranked = [...rows].sort((a, b) => b.net - a.net);
     const pick = (r) => ({ name: r.p.name, net: r.net });
     const rec = {
@@ -1077,7 +1104,7 @@
     hist.push(rec);
     if (!saveHistory(hist)) return toast("Couldn't save: this browser is blocking storage");
     const again = !!state.savedId;
-    commit((s) => { s.savedId = rec.id; }, { msg: again ? "Saved game updated" : "Game saved to Past games" });
+    commit((s) => { s.savedId = rec.id; s.savedSig = gameSig(); }, { msg: again ? "Saved game updated" : "Game saved to Past games" });
   }
 
   function copySummary(transfers, ranked) {
@@ -1136,7 +1163,7 @@
   function openRebuy(p) {
     openModal(`
       <form id="f">
-        <h3>${p.busted ? "Back in" : "Rebuy"} · ${esc(p.name)}</h3>
+        <h3>${!seated(p) ? "Back in" : "Rebuy"} · ${esc(p.name)}</h3>
         <p class="muted" style="margin:0">Same as the buy-in, or more / less.</p>
         ${amountPicker(state.buyIn)}
         <div class="row" style="margin-top:14px"><button type="button" class="btn" data-close>Cancel</button><button class="btn felt grow">Rebuy</button></div>
@@ -1197,7 +1224,7 @@
   function bbAdvice(name, afterId, bbId) {
     const who = esc(name || "The new player");
     const order = [];
-    state.players.forEach((p) => { if (!p.busted) order.push(p.id); if (p.id === afterId) order.push("NEW"); });
+    state.players.forEach((p) => { if (seated(p)) order.push(p.id); if (p.id === afterId) order.push("NEW"); });
     if (!order.includes("NEW")) order.push("NEW");
     const len = order.length, bb = order.indexOf(bbId), nw = order.indexOf("NEW");
     const bbAmt = state.blinds ? blindLabel(state.blinds.bb) : "one big blind";
@@ -1209,7 +1236,7 @@
   }
 
   function openAddLate() {
-    const active = state.players.filter((p) => !p.busted);
+    const active = state.players.filter(seated);
     const last = state.players[state.players.length - 1];
     const bbDefault = active.some((p) => p.id === state.bbPid) ? state.bbPid : active[0]?.id;
     const opts = (list, sel) => list.map((p) => `<option value="${p.id}" ${p.id === sel ? "selected" : ""}>${esc(p.name)}</option>`).join("");
@@ -1272,10 +1299,10 @@
   }
 
   function confirmReset() {
-    const unsaved = state.log.length > 0 && !state.savedId;
+    const unsaved = state.log.length > 0 && !isSaved();
     openModal(`
       <h3>Start a new game?</h3>
-      ${unsaved ? `<p class="warn-line">This game isn't saved. Its buy-ins and results will be gone${state.stage === "settle" ? ": save it first from the cash-out screen" : ""}.</p>` : ""}
+      ${unsaved ? `<p class="warn-line">${state.savedId ? "This game changed since you saved it" : "This game isn't saved"}. Its ${state.savedId ? "new " : ""}buy-ins and results will be gone${state.stage === "settle" ? ": save it first from the cash-out screen" : ""}.</p>` : ""}
       <p class="muted">This clears the current ledger. Your player list stays so you can run it back.</p>
       <div class="row" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn danger" id="wipe">Clear all</button><button class="btn primary grow" id="keep">Keep players</button></div>`, (m) => {
       const reset = (keep) => {
@@ -1299,12 +1326,13 @@
     clearTimeout(toastTimer);
     t.classList.remove("show");
     t.inert = true;
-    setTimeout(() => { if (!t.classList.contains("show")) t.innerHTML = ""; }, 400);
+    setTimeout(() => { if (t.classList.contains("show")) return; t.innerHTML = ""; if (t.hidePopover && t.matches(":popover-open")) t.hidePopover(); }, 400);
   }
   function toast(msg, undo = false, ms) {
     const t = $("#toast");
     t.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button id="undo">Undo</button>` : ""}`;
     t.inert = false;
+    if (t.showPopover) { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); void t.offsetWidth; }
     t.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { if (undo === true) undoSnap = null; hideToast(); }, ms || (undo ? 6000 : 2400));

@@ -997,3 +997,18 @@ details.card > summary::after { color: var(--muted); }
 input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .sheet-actions .btn.ghost { text-decoration: none; border-bottom-color: transparent; }
+
+/* messages sit at the top, clear of the buttons at the bottom, and above any open dialog */
+.toast { inset: auto; left: 50%; top: calc(58px + env(safe-area-inset-top)); bottom: auto; margin: 0; width: max-content; max-width: calc(100vw - 24px); overflow: visible; transform: translate(-50%, -14px); }
+.toast span { min-width: 0; overflow-wrap: anywhere; }
+.toast button { padding: 10px 6px; margin: -10px -6px; }
+
+/* long names and narrow phones never push the page sideways */
+.play-text, .balance .muted, .stack-row .who, .transfers b, .podium .who, .saved-row b, .sheet-head h3, .modal h3, .g-head, .g-res, .g-table td, .btn { overflow-wrap: anywhere; }
+.feed { grid-template-columns: minmax(0, 1fr); }
+.stack-row { grid-template-columns: minmax(0, 1fr) 132px; }
+.stack-row .row > *, .balance > *, .sheet-head > div, .podium > *, .transfers li > * { min-width: 0; }
+.stack-row .avatar, .sheet-head .avatar, .transfers .avatar { flex: none; }
+.sheet-actions .btn { height: auto; min-height: 50px; white-space: normal; }
+@media (max-width: 360px) { .chip-fields { gap: 10px 12px; } .pills { gap: 6px; } .stack-row { grid-template-columns: minmax(0, 1fr) 112px; } }
+@media (max-width: 359px) { .crumb { padding: 8px 6px; font-size: 13px; } .crumb:not(.on):not(:disabled) i, .crumb.on i { display: none; } }
