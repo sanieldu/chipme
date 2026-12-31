@@ -9,9 +9,8 @@
   const loadHistory = () => { try { const h = JSON.parse(localStorage.getItem(HKEY)); return Array.isArray(h) ? h : []; } catch (_) { return []; } };
   const saveHistory = (h) => { try { localStorage.setItem(HKEY, JSON.stringify(h)); return true; } catch (_) { return false; } };
   const PRESETS = [20, 25, 50];
-  // clay-chip palette (edge spots + inlay are derived from the base colour in CSS)
-  const CHIP_COLORS = ["#d63a3a", "#1f8fd6", "#1e9b4a", "#f07a2c", "#232325", "#5b3aa6", "#f2c230", "#f1ede3"];
-  const PRESET_COLORS = ["#1f8fd6", "#1e9b4a", "#f07a2c"];   // $20 blue, $25 green, $50 orange
+  const CHIP_COLORS = ["#e23d3d", "#2b6cb8", "#1e9b4a", "#f07a2c", "#232325", "#6b4aa0", "#f2c230", "#f1ede3"];
+  const PRESET_COLORS = ["#2b6cb8", "#1e9b4a", "#f07a2c"];   // $20 blue, $25 green, $50 orange
   const CUSTOM_COLOR = "#6b4aa0";                            // the purple C chip: type your own
   // blind levels offered on the setup page (cents); the chip set itself comes from chips.js
   const BLINDS = [
@@ -25,11 +24,14 @@
     200: { name: "blue", color: "#2b6cb8" }, 500: { name: "green", color: "#1e9b4a" }, 1000: { name: "teal", color: "#1f8f86" },
     2500: { name: "black", color: "#232325" }, 10000: { name: "grey", color: "#8a8e96" },
   };
-  const AV_COLORS = ["#b5332e", "#33518f", "#2e7a4f", "#a07a32", "#c0622b", "#2c7f86", "#a4466e", "#6f6a5e"];
+  const AV_COLORS = ["#e23d3d", "#f2a900", "#12a37a", "#e8639c", "#7b4fd0", "#0ea5c6", "#f2702a", "#5b6472"];
 
   const $ = (s, el = document) => el.querySelector(s);
   const app = $("#app");
   const fx = $("#fx");
+  const hud = $("#hud");   // names and figures laid over the 3D table
+  // if the 3D table can't load, fall back to the flat one
+  addEventListener("error", (e) => { if (e.target?.id === "stageJs") document.documentElement.classList.add("no-gl"); }, true);
   const modal = $("#modal");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -181,7 +183,7 @@
           <span class="money"><input id="topChip" class="input" type="number" inputmode="decimal" min="0.05" step="0.05" value="${top / 100}" /></span></label>
         ${otherChipOpen
           ? `<span class="inline-field unfold-in"><span class="money"><input id="addChip" class="input" type="number" inputmode="decimal" min="0.05" step="0.05" placeholder="Other value" aria-label="Another chip value" /></span><button class="btn" type="submit">Add</button></span>`
-          : `<button class="btn small ghost" type="button" id="otherChip">+ Other value</button>`}
+          : `<button class="btn small quiet" type="button" id="otherChip">+ Other value</button>`}
       </form>
       ${gaps.length ? `<p class="muted hint">Big jump from ${gaps.map(([a, b]) => `${blindLabel(a)} to ${blindLabel(b)}`).join(" and ")}: making change will take a lot of small chips.</p>` : ""}`;
   }
@@ -240,6 +242,7 @@
   function renderCrash() {
     shownStage = null;
     app.classList.remove("enter");
+    hud.innerHTML = ""; document.body.dataset.screen = "home";
     app.innerHTML = `
       ${heading("Something went", "wrong.")}
       <p class="sub">chipme couldn't draw this game. Your past games are safe.</p>
@@ -255,145 +258,107 @@
     const fresh = shownStage !== screen;
     shownStage = screen;
     app.classList.toggle("enter", fresh && !reduced);
-    if (fresh) { seatPos = {}; boardShown = false; }
+    if (fresh) boardShown = false;
     if (home) renderHome();
     else if (state.stage === "setup") renderSetup(fresh);
     else if (state.stage === "table") renderTable(fresh);
     else renderSettle();
+    document.body.dataset.screen = home ? "home" : state.stage === "setup" ? setupStep() : state.stage === "table" ? (tableTab === "table" ? "table" : "list") : "settle";
+    showScene();
   }
-  // moving between screens cross-fades (View Transitions where the browser has them)
+  // the 3D chips carry the eye from one screen to the next; the panel just fades up
   function go(mutator, opts) {
-    const run = () => {
-      if (!opts || !opts.undoable) { undoSnap = null; hideToast(); }
-      commit(mutator, opts); scrollTo(0, 0);
-    };
-    if (document.startViewTransition && !reduced) return document.startViewTransition(run).finished.catch(() => {});
-    run();
+    if (!opts || !opts.undoable) { undoSnap = null; hideToast(); }
+    commit(mutator, opts); scrollTo(0, 0);
     return Promise.resolve();
   }
-  const heading = (...lines) => `<h1>${lines.map((l) => `<span class="ln"><span>${l}</span></span>`).join("")}</h1>`;
-  const sec = (label, body, d = 0) => `<section class="sec reveal" style="--d:${d}"><h2>${label}</h2><div>${body}</div></section>`;
+  const heading = (...lines) => `<h1 class="reveal">${lines.join(" ")}</h1>`;
+  const sec = (label, body, d = 0) => `<section class="sec reveal" style="--d:${d}"><h2>${label}</h2>${body}</section>`;
 
   function avatar(p) {
-    return `<span class="avatar" style="--av:${p.color}">${esc(initials(p.name))}</span>`;
+    return `<span class="avatar" style="--c:${p.color}"><span>${esc(initials(p.name))}</span></span>`;
   }
 
-  // a clay chip seen from above: edge spots, darker inlay, gold value
-  function chipHTML(color, label = "", size = 40, attrs = "", style = "") {
-    const tone = color === "#f1ede3" ? " white" : color === "#f2c230" ? " yellow" : "";
-    return `<span class="chip${tone}" style="--c:${color};--size:${size}px;${style}" ${attrs}><span>${label}</span></span>`;
-  }
-  // a chip stack seen from the side
-  function stackHTML(n, color) {
-    return `<span class="side-stack" style="--c:${color}">${"<i></i>".repeat(Math.max(1, n))}</span>`;
-  }
-  // a player's chips on the felt: one round stack per denomination, overlapping like a venn
-  // diagram, seen at an angle (flattened faces, striped edges built from stacked shadows)
-  const VENN = { 1: [[0, 0]], 2: [[-10, 1], [10, -1]], 3: [[0, -6], [12, 4], [-12, 4]], 4: [[0, -8], [13, 0], [-13, 0], [0, 8]] };
-  function clusterHTML(amount, fallbackColor) {
-    const b = state.blinds && chipBreakdown(amount, state.blinds);
-    const rows = b ? b.rows.slice(0, 4) : [{ color: fallbackColor, n: Math.max(4, Math.round((amount / state.buyIn) * 8)) }];
-    const spots = VENN[rows.length];
-    const stacks = rows.map((r, k) => {
-      const layers = Math.min(7, Math.max(1, Math.ceil(r.n / 4)));
-      const edge = [];
-      for (let l = 1; l <= layers; l++) edge.push(`0 ${l * 2.4}px 0 ${l % 2 ? `color-mix(in srgb, ${r.color} 72%, #000)` : `color-mix(in srgb, ${r.color} 55%, #fff)`}`);
-      edge.push(`0 ${layers * 2.4 + 3}px 5px rgba(0,0,0,.28)`);
-      const [x, y] = spots[k];
-      return { y, html: `<span class="s3" style="--x:${x}px;--y:${y - layers * 1.3}px">${chipHTML(r.color, "", 28, "", `box-shadow:${edge.join(",")}`)}</span>` };
-    }).sort((a, c) => a.y - c.y);
-    return `<span class="cluster">${stacks.map((s) => s.html).join("")}</span>`;
+  // a chip in a list: the flat twin of the ones on the table
+  function chipHTML(color, label = "", size = 40) {
+    return `<span class="chip ${color === "#f1ede3" || color === "#f2c230" ? "pale" : ""}" style="--c:${color};--size:${size}px"><span>${label}</span></span>`;
   }
 
-  /* ----- the poker table: one seat per player, spaced evenly around the rail ----- */
-  let seatPos = {};   // pid -> [x%, y%] from the last render, so seats glide when one is added
-  // the table as a technical drawing: outer rail, felt edge, dashed betting line, ticks and a dimension line
-  // The table: ivory felt in a light-oak rail with grain, a carved groove and a brass inlay,
-  // drawn flat and then tilted back in real perspective. A darker oak edge underneath gives it depth.
-  const PLAN = `<svg class="plan" viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <radialGradient id="feltG" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#fbf7ee"/><stop offset=".6" stop-color="#efe6d3"/><stop offset="1" stop-color="#ddd0b4"/></radialGradient>
-        <linearGradient id="railG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2bd86"/><stop offset=".5" stop-color="#c4955b"/><stop offset="1" stop-color="#a0723f"/></linearGradient>
-        <linearGradient id="sideG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#93663a"/><stop offset="1" stop-color="#5e3f20"/></linearGradient>
-        <linearGradient id="goldG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9cf8e"/><stop offset=".5" stop-color="#9c7434"/><stop offset="1" stop-color="#d9b56a"/></linearGradient>
-        <radialGradient id="glowG" cx="50%" cy="28%" r="62%"><stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
-        <pattern id="grainP" width="160" height="12" patternUnits="userSpaceOnUse">
-          <path d="M0 3 Q40 1 80 3 T160 3" stroke="rgba(110,70,30,.20)" stroke-width="1.2" fill="none"/>
-          <path d="M0 8 Q45 10 90 8 T160 8" stroke="rgba(110,70,30,.12)" stroke-width="1" fill="none"/>
-        </pattern>
-      </defs>
-      <rect class="rail-side" x="8" y="30" width="984" height="544" rx="272"/>
-      <rect class="rail-o d" pathLength="1" x="8" y="8" width="984" height="544" rx="272"/>
-      <rect class="rail-grain" x="8" y="8" width="984" height="544" rx="272"/>
-      <rect class="rail-sheen" x="16" y="16" width="968" height="528" rx="264"/>
-      <rect class="rail-stitch" x="27" y="27" width="946" height="506" rx="253"/>
-      <rect class="rail-gold" x="38" y="38" width="924" height="484" rx="242"/>
-      <rect class="rail-i d" pathLength="1" x="44" y="44" width="912" height="472" rx="236"/>
-      <rect class="felt-glow" x="44" y="44" width="912" height="472" rx="236"/>
-      <rect class="bet" x="170" y="140" width="660" height="280" rx="140"/>
-      <path class="tick" d="M500 44v14M500 502v14M44 280h14M942 280h14"/>
-    </svg>`;
-  // Where a point on the flat table (in %) lands once the surface is tilted back: the same maths
-  // the browser uses for rotateX + perspective, so seats and chips sit exactly on the drawing
-  // while staying upright themselves.
-  const TILT = (26 * Math.PI) / 180, PERSP = 1.9;   // perspective distance, in table widths
-  function project(x, y, aspect) {
-    const X = (x - 50) / 100, Y = ((y - 50) / 100) * aspect;
-    const z = Y * Math.sin(TILT), k = PERSP / (PERSP - z);
-    return [50 + X * k * 100, 50 + ((Y * Math.cos(TILT) * k) / aspect) * 100];
-  }
-  function tableHTML(mode, draw) {
-    const ps = state.players;
-    const n = ps.length;
-    const crowd = n >= 7;
-    const narrow = matchMedia("(max-width: 560px)").matches;
-    const aspect = crowd && narrow ? 1 / 1.12 : 0.56;
-    const seats = ps.map((p, i) => {
-      const a = Math.PI / 2 + (i * 2 * Math.PI) / Math.max(n, 1);
-      const [x, y] = project(50 + 50 * Math.cos(a), 50 + 50 * Math.sin(a), aspect);
-      // stack spot on the felt; on a phone the far seats' stacks tuck in, clear of the name tags
-      const tuck = narrow && !crowd && Math.sin(a) < -0.3;
-      const [sx, sy] = project(50 + (tuck ? 17 : 32) * Math.cos(a), (tuck ? 52 : 48) + 21 * Math.sin(a), aspect);
-      const tin = totalIn(p.id);
-      const stack = mode === "table" && tin > 0 && seated(p)
-        ? `<div class="felt-stack" style="left:${sx}%;top:${sy}%">${clusterHTML(tin, CHIP_COLORS[i % 7])}</div>` : "";
-      const tag = p.left ? `left · ${money(totalOut(p.id))}` : p.busted ? "out" : money(tin);
-      const tap = mode === "table" ? ` data-open="${p.id}" role="button" tabindex="0" aria-label="${esc(p.name)}: actions"` : "";
-      return `${stack}<div class="seat ${seated(p) ? "" : "out"} ${p.left ? "left" : ""}" data-seat="${p.id}" data-x="${x}" data-y="${y}" style="left:${x}%;top:${y}%"${tap}>
-          ${avatar(p)}
-          <span class="seat-tag"><b title="${esc(p.name)}">${esc(p.name)}</b>${mode === "table" ? `<em>${tag}</em>` : ""}</span>
-          ${mode === "setup" ? `<button class="seat-x" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">×</button>` : ""}
-        </div>`;
-    }).join("");
-    const label = mode === "table" ? ""   // the blinds are in the header
-      : n ? `${n} seat${n === 1 ? "" : "s"} taken` : "Add a player to take a seat";
-    const center = `<div class="felt-center"><span class="felt-label">${label}</span></div>`;
-    return `<div class="poker ${mode} ${crowd ? "crowd" : ""} ${draw && !reduced ? "draw" : ""}">
-      <div class="tilt"><div class="surface">${PLAN}${center}</div></div>
-      <div class="seats">${seats}</div>
-    </div>`;
-  }
-  function animateSeats() {
-    const next = {};
-    app.querySelectorAll(".seat").forEach((el) => {
-      const id = el.dataset.seat, x = +el.dataset.x, y = +el.dataset.y;
-      next[id] = [x, y];
-      const prev = seatPos[id];
-      if (reduced) return;
-      if (!prev) el.classList.add("pop");
-      else if (prev[0] !== x || prev[1] !== y)
-        el.animate([{ left: prev[0] + "%", top: prev[1] + "%" }, { left: x + "%", top: y + "%" }], { duration: 800, easing: "cubic-bezier(.22,1,.36,1)" });
+  /* ----- the 3D table: what stands where. stage.js moves the chips; names are drawn here ----- */
+  // everything a player bought, chip by chip, biggest values at the bottom of the tower
+  function stackOf(amounts) {
+    const sum = new Map();
+    amounts.forEach((amt) => {
+      const b = state.blinds && chipBreakdown(amt, state.blinds);
+      (b ? b.rows.map((r) => ({ color: r.color, label: blindLabel(r.cents), n: r.n })) : [{ color: CHIP_COLORS[0], label: "", n: Math.max(4, Math.round((amt / state.buyIn) * 12)) }])
+        .forEach((r) => { const had = sum.get(r.label); if (had) had.n += r.n; else sum.set(r.label, r); });
     });
-    seatPos = next;
+    return [...sum.values()];
+  }
+  // a counted stack keeps the mix of a buy-in, sized to its value, so towers compare by money
+  function countedStack(amt) {
+    const b = state.blinds && chipBreakdown(state.buyIn, state.blinds), k = amt / state.buyIn;
+    if (!b || !(amt > 0)) return amt > 0 ? stackOf([amt]) : null;
+    const rows = b.rows.map((r) => ({ color: r.color, label: blindLabel(r.cents), n: Math.round(r.n * k) })).filter((r) => r.n);
+    return rows.length ? rows : [{ color: b.rows[b.rows.length - 1].color, label: blindLabel(b.rows[b.rows.length - 1].cents), n: 1 }];
+  }
+  const boughtBy = (pid) => state.log.filter((l) => l.pid === pid && (l.type === "buyin" || l.type === "rebuy")).map((l) => l.amount);
+  const mark = (p) => ({ id: p.id, color: p.color, mark: initials(p.name) });
+  let sceneFx = null;   // how the next change should look: { type, owner }
+  function sceneNow() {
+    const phone = innerWidth < 900;
+    if (home) return { view: "rack", pad: [56, 0, 20, 0], items: [["#f1ede3", "25¢", 9], ["#f07a2c", "50¢", 5], ["#2b6cb8", "$2", 13], ["#1e9b4a", "$5", 7]].map(([color, label, n]) => ({ key: "h" + label, color, label, n })) };
+    if (state.stage === "setup") {
+      const step = setupStep();
+      if (step === "players") return { view: "table", pad: [56, 0, 0, 0], seats: state.players.map(mark) };
+      if (step === "buyin") {
+        const custom = customBuyOpen || (state.buyInPicked && !PRESETS.includes(state.buyIn));
+        return { view: "faces", pad: [56, 0, 10, 0], items: [
+          ...PRESETS.map((v, i) => ({ key: String(v), color: PRESET_COLORS[i], label: "$" + v, on: !custom && state.buyInPicked && state.buyIn === v })),
+          { key: "custom", color: CUSTOM_COLOR, label: custom && state.buyInPicked && !PRESETS.includes(state.buyIn) ? money(state.buyIn) : "C", on: custom }] };
+      }
+      if (step === "blinds") {
+        const b = state.blinds;
+        if (!b) return { view: "faces", pad: [56, 0, 10, 0], items: [{ key: "b", color: PRESET_COLORS[PRESETS.indexOf(state.buyIn)] || CUSTOM_COLOR, label: money(state.buyIn), on: true }] };
+        const look = chipLook([b.sb, b.bb]);
+        return { view: "rack", pad: [56, 0, 10, 0], items: (b.sb === b.bb ? [b.sb] : [b.sb, b.bb]).map((v, i) => ({ key: "b" + i, color: look[i].color, label: blindLabel(v), n: i ? 8 : 5 })) };
+      }
+      return { view: "rack", pad: [56, 0, 10, 0], items: chipBreakdown(state.buyIn, state.blinds).rows.slice().reverse().map((r) => ({ key: "d" + r.cents, color: r.color, label: blindLabel(r.cents), n: r.n })) };
+    }
+    if (state.stage === "table") {
+      const pad = tableTab !== "table" ? phone ? [150, 0, 30, 0] : [190, 0, 100, 0] : phone ? [150, 0, 112, 0] : [36, 0, 112, 0];
+      return { view: "table", pad, seats: state.players.map((p) => ({ ...mark(p), stack: seated(p) ? stackOf(boughtBy(p.id)) : null })) };
+    }
+    // counting: a tower becomes the counted stack once it is typed; when it all adds up they line up by result
+    const { rows, canSettle } = computeSettle();
+    const seats = rows.map((r) => ({ ...mark(r.p), net: r.net, stack: r.p.left ? (r.cashed ? countedStack(r.cashed) : null) : r.p.busted || r.final === 0 ? null : (r.final == null ? stackOf(boughtBy(r.p.id)) : countedStack(r.final)) }));
+    return canSettle ? { view: "rank", pad: [phone ? 150 : 190, 0, 34, 0], seats: seats.sort((a, b) => b.net - a.net) } : { view: "table", pad: [phone ? 150 : 190, 0, 30, 0], seats };
+  }
+  function showScene() {
+    const sc = sceneNow(), how = sceneFx || {}; sceneFx = null;
+    window.chipScene = sc;   // stage.js picks this up if it loads later
+    if (window.ChipStage) window.ChipStage.show(sc, how);
+  }
+  // names over the towers. The percentages only matter if the 3D table can't run.
+  function seatsHTML(mode, extra, tight) {
+    const n = state.players.length;
+    return `<div class="seats ${mode} ${n >= 7 || tight ? "crowd" : ""}">${state.players.map((p, i) => {
+      const a = Math.PI / 2 + (i * 2 * Math.PI) / Math.max(n, 1);
+      const tag = p.left ? "left" : p.busted ? "out" : money(totalIn(p.id));
+      const tap = mode === "table" ? ` data-open="${p.id}" role="button" tabindex="0" aria-label="${esc(p.name)}: actions"` : "";
+      return `<div class="seat ${seated(p) ? "" : "out"}" data-anchor="${p.id}" data-seat="${p.id}" style="--fx:${(50 + 36 * Math.cos(a)).toFixed(1)}%;--fy:${(52 + 34 * Math.sin(a)).toFixed(1)}%"${tap}>
+        <span class="seat-tag"><b title="${esc(p.name)}">${esc(p.name)}</b>${extra ? extra(p) : mode === "table" ? `<em>${tag}</em>` : ""}${mode === "setup" ? `<button class="seat-x" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">×</button>` : ""}</span>
+      </div>`;
+    }).join("")}</div>`;
   }
 
   /* ----- home: the game in progress waits here untouched, with past games under it ----- */
   const fmtDate = (ts) => new Date(ts).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" });
   function pastGamesHTML() {
     const hist = loadHistory().sort((a, b) => b.date - a.date);
-    if (!hist.length) return `<div class="card empty">No saved games yet. Save one from the cash-out screen when a game ends.</div>`;
+    if (!hist.length) return `<p class="muted">No saved games yet. Save one after the final count.</p>`;
     return `<div class="history">${hist.map((g) => `
-      <details class="card game">
+      <details class="game">
         <summary>
           <span class="g-head"><b>${fmtDate(g.date)}</b><span class="muted mono">${g.blinds ? blindsText(g.blinds) : "No blinds set"} · ${g.players.length} players · ${money(g.total)} in</span></span>
           <span class="g-res mono"><span><span class="pos">▲</span> ${esc(g.winner.name)} <span class="pos">${money(g.winner.net, true)}</span></span><span><span class="neg">▼</span> ${esc(g.loser.name)} <span class="neg">${money(g.loser.net, true)}</span></span></span>
@@ -406,7 +371,7 @@
             <td class="mono ${p.net > 0 ? "pos" : p.net < 0 ? "neg" : "muted"}">${money(p.net, true)}</td></tr>`).join("")}</tbody>
         </table>
         ${g.transfers && g.transfers.length ? `<p class="muted g-pay">${g.transfers.map((t) => `${esc(t.from)} → ${esc(t.to)} ${money(t.amt)}`).join(" · ")}</p>` : ""}
-        <div class="row"><span class="grow"></span><button class="btn small ghost danger" data-delgame="${g.id}">Delete</button></div>
+        <div class="row"><span class="grow"></span><button class="btn small quiet danger" data-delgame="${g.id}">Delete</button></div>
       </details>`).join("")}</div>`;
   }
   function renderHome() {
@@ -414,11 +379,11 @@
     const n = state.players.length;
     const started = state.startedAt ? time(state.startedAt) : null;
     const hist = loadHistory();
+    hud.innerHTML = "";
     app.innerHTML = `
-      ${heading("chipme")}
-      <p class="sub">Buy-ins, rebuys and the settle-up for a home poker game.</p>
-      ${gameOn() ? sec("Game in progress", `
-        <div class="card saved">
+      ${heading(gameOn() ? "Your game is saved" : "Poker night, squared up")}
+      ${gameOn() ? `<div class="reveal" style="--d:1">
+        <div class="saved">
           <div class="saved-row"><span class="muted">Status</span><b>${where}</b></div>
           <div class="saved-row"><span class="muted">Players</span><b>${n ? state.players.map((p) => esc(p.name)).join(", ") : "None yet"}</b></div>
           <div class="saved-row"><span class="muted">Money in play</span><b class="mono">${money(inPlay())}</b></div>
@@ -427,10 +392,8 @@
         <div class="row wrap" style="margin-top:14px">
           <button class="btn primary" id="resume">Resume game <kbd>↵</kbd></button>
           <button class="btn" id="fresh">Start a new game</button>
-        </div>`, 2) : sec("Game in progress", `
-        <p class="muted lead-in">Nothing on the table right now.</p>
-        <button class="btn primary" id="resume">Set up a game</button>`, 2)}
-      ${sec(`Past games <span class="muted mono">${String(hist.length).padStart(2, "0")}</span>`, pastGamesHTML(), 3)}`;
+        </div></div>` : `<button class="btn primary reveal" style="--d:1" id="resume">Set up a game</button>`}
+      ${sec(`Past games${hist.length ? ` <span class="muted">${hist.length}</span>` : ""}`, pastGamesHTML(), 2)}`;
     $("#resume").onclick = leaveHome;
     const f = $("#fresh"); if (f) f.onclick = confirmReset;
     app.querySelectorAll("[data-delgame]").forEach((b) => b.onclick = () => {
@@ -442,10 +405,7 @@
     });
     $("#resume").focus({ preventScroll: true });
   }
-  function screenSwap(fn) {
-    if (document.startViewTransition && !reduced) document.startViewTransition(() => { fn(); scrollTo(0, 0); });
-    else { fn(); scrollTo(0, 0); }
-  }
+  function screenSwap(fn) { fn(); scrollTo(0, 0); }
   function leaveHome() { screenSwap(() => { home = false; render(); }); }
   function openHome() {
     if (!gameOn() && !loadHistory().length) { scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" }); return; }
@@ -475,10 +435,8 @@
       blinds: state.blinds ? blindsText(state.blinds) : "",
       chips: "",
     };
-    return `<nav class="crumbs reveal" style="--d:0" aria-label="Setup steps">${SETUP.map(([k, label], i) => `
-      <button class="crumb ${k === step ? "on" : ""}" data-step="${k}" ${canReach(k) ? "" : "disabled"} ${k === step ? 'aria-current="step"' : ""}>
-        <i>${String(i + 1).padStart(2, "0")}</i><span class="lbl">${label}</span>${answer[k] ? `<b>${answer[k]}</b>` : ""}
-      </button>`).join('<span class="crumb-line" aria-hidden="true"></span>')}</nav>`;
+    return `<nav class="crumbs" aria-label="Setup steps">${SETUP.map(([k, label]) => `
+      <button class="crumb ${k === step ? "on" : ""}" data-step="${k}" ${canReach(k) ? "" : "disabled"} ${k === step ? 'aria-current="step"' : ""} aria-label="${label}${answer[k] ? `: ${answer[k]}` : ""}">${answer[k] && k !== step ? (k === "players" ? `${answer[k]} players` : answer[k]) : label}</button>`).join("")}</nav>`;
   }
 
   function renderSetup(fresh) {
@@ -490,39 +448,38 @@
     const showCustom = customBuyOpen || custom;
     let body = "", bar = "";
 
+    hud.innerHTML = "";
     if (step === "players") {
+      hud.innerHTML = seatsHTML("setup");
       body = `
         ${heading("Who's", "playing?")}
-        <p class="sub">Seat everyone at the table. Two or more to start.</p>
-        <div class="reveal" style="--d:1">${tableHTML("setup", fresh)}</div>
-        <form id="addForm" class="row reveal" style="--d:2">
+        <form id="addForm" class="line-form reveal" style="--d:1">
           <input id="nameIn" class="input grow" placeholder="Friend's name" maxlength="24" autocomplete="off" aria-label="Friend's name" />
-          <button class="btn primary" type="submit">Take a seat <kbd>↵</kbd></button>
+          <button class="btn" type="submit">Add</button>
         </form>`;
-      bar = `<button class="btn felt block" id="next" ${n < 2 ? "disabled" : ""}>${n < 2 ? `Seat ${2 - n} more to continue` : "Next: the buy-in"}</button>`;
+      bar = `<button class="btn felt block" id="next" ${n < 2 ? "disabled" : ""}>${n < 2 ? `Add ${n ? "one more player" : "two players"} to start` : "Next: the buy-in"}</button>`;
     } else if (step === "buyin") {
       body = `
         ${heading("What's the", "buy-in?")}
-        <p class="sub">What each player puts in to start. Tap a chip.</p>
-        <div class="presets big reveal" style="--d:1" id="presets">
-          ${PRESETS.map((v, i) => `<button class="preset ${state.buyInPicked && state.buyIn === v ? "sel" : ""}" data-v="${v}" aria-label="$${v} buy-in">${chipHTML(PRESET_COLORS[i], v, 84)}</button>`).join("")}
-          <button class="preset ${showCustom ? "sel" : ""}" data-v="custom" aria-label="Custom buy-in" aria-expanded="${showCustom}">${chipHTML(CUSTOM_COLOR, "C", 84)}</button>
-        </div>
+        ${showCustom ? "" : `<p class="sub reveal" style="--d:1">Tap a chip. C is for any other amount.</p>`}
         ${showCustom ? `
-          <form class="row custom-row unfold-in" id="customForm">
+          <form class="line-form reveal" id="customForm">
             <div class="money grow"><input id="customBuy" class="input" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Any amount" aria-label="Custom buy-in" value="${custom ? state.buyIn : ""}" /></div>
             <button class="btn primary" type="submit">Set buy-in</button>
           </form>` : ""}`;
+      hud.innerHTML = `<div id="presets" class="presets">${[...PRESETS, "custom"].map((v, i) => {
+        const c = v === "custom", on = c ? showCustom : !showCustom && state.buyInPicked && state.buyIn === v;
+        return `<button class="preset ${on ? "sel" : ""}" data-anchor="${v}" data-size="1" data-v="${v}" style="--c:${c ? CUSTOM_COLOR : PRESET_COLORS[i]}" aria-pressed="${on}" aria-label="${c ? "Custom buy-in" : `$${v} buy-in`}">${c ? "C" : "$" + v}</button>`;
+      }).join("")}</div>`;
     } else if (step === "blinds") {
       body = `
         ${heading("What are", "the blinds?")}
-        <p class="sub">Small blind and big blind.</p>
         <div class="pills big reveal" style="--d:1" id="blinds">
           ${BLINDS.map((b, i) => `<button class="pill ${bl && !customBlinds && bl.sb === b.sb && bl.bb === b.bb ? "sel" : ""}" data-b="${i}">${blindsText(b)}</button>`).join("")}
           <button class="pill ${customBlinds ? "sel" : ""}" data-b="custom">Custom</button>
         </div>
         ${customBlinds ? `
-          <form class="row unfold-in" id="customBlinds" style="margin-top:14px">
+          <form class="line-form reveal" id="customBlinds">
             <div class="money grow"><input id="sbIn" class="input" type="number" inputmode="decimal" min="0.05" step="0.05" placeholder="Small" aria-label="Small blind" value="${bl ? bl.sb / 100 : ""}" /></div>
             <span class="muted">/</span>
             <div class="money grow"><input id="bbIn" class="input" type="number" inputmode="decimal" min="0.05" step="0.05" placeholder="Big" aria-label="Big blind" value="${bl ? bl.bb / 100 : ""}" /></div>
@@ -531,13 +488,14 @@
     } else {
       body = `
         ${heading("Which chips", "do you have?")}
-        <p class="sub">The blind chips are always in. Turn the rest on or off.</p>
         <div class="reveal" style="--d:1">${chipsHTML(bl)}</div>
         <div class="reveal" style="--d:2">${breakdownHTML(state.buyIn, n)}</div>`;
+      const rows = chipBreakdown(state.buyIn, bl).rows;
+      hud.innerHTML = `<div class="seats">${rows.map((r, i) => `<div class="tagged" data-anchor="d${r.cents}" style="--fx:${((i + 0.5) / rows.length) * 100}%;--fy:60%"><b>${r.n}</b> × ${blindLabel(r.cents)}</div>`).join("")}</div>`;
       bar = `<button class="btn felt block" id="start">Deal everyone in · ${money(state.buyIn)} each <kbd>D</kbd></button>`;
     }
 
-    app.innerHTML = `${crumbsHTML(step)}${body}${bar ? `<div class="bar"><div class="bar-inner">${bar}</div></div>` : ""}`;
+    app.innerHTML = `${crumbsHTML(step)}${body}${bar ? `<div class="bar">${bar}</div>` : ""}`;
 
     app.querySelectorAll(".crumb").forEach((c) => c.onclick = () => { if (c.dataset.step !== step) toStep(c.dataset.step); });
     const nx = $("#next"); if (nx) nx.onclick = () => { if (!$("#nameIn")?.value.trim() || seatTyped()) toStep("buyin"); };
@@ -556,8 +514,7 @@
       if (!name) { if (state.players.length >= 2) toStep("buyin"); return; }
       if (seatTyped()) $("#nameIn").focus();
     };
-    app.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => commit((s) => { s.players = s.players.filter((p) => p.id !== b.dataset.rm); }));
-    animateSeats();
+    hud.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => commit((s) => { s.players = s.players.filter((p) => p.id !== b.dataset.rm); }));
 
     const pr = $("#presets");
     if (pr) pr.onclick = (e) => {
@@ -565,7 +522,6 @@
       if (b.dataset.v === "custom") { customBuyOpen = true; render(); $("#customBuy")?.focus(); $("#customBuy")?.select(); return; }
       customBuyOpen = false;
       commit((s) => { s.buyIn = +b.dataset.v; s.buyInPicked = true; });
-      chipBurst(app.querySelector(`.preset[data-v="${b.dataset.v}"]`), PRESET_COLORS[PRESETS.indexOf(+b.dataset.v)], 6);
       setTimeout(() => toStep("blinds"), reduced ? 0 : 520);
     };
     const cfm = $("#customForm");
@@ -587,7 +543,7 @@
       blindsCustomOpen = false;
       const { sb, bb } = BLINDS[+b.dataset.b];
       commit((s) => { s.blinds = { sb, bb }; });
-      setTimeout(() => toStep("chips"), reduced ? 0 : 360);
+      setTimeout(() => toStep("chips"), reduced ? 0 : 900);   // long enough to see the two blinds land
     };
     const cb = $("#customBlinds");
     if (cb) cb.onsubmit = (e) => {
@@ -657,7 +613,7 @@
         s.startedAt = Date.now();
         if (s.blinds) s.chips = { key: `${s.blinds.sb}/${s.blinds.bb}`, set: chipSetFor(s.blinds) };
         s.players.forEach((p) => { if (!totalIn(p.id)) s.log.push({ id: uid(), pid: p.id, type: "buyin", amount: s.buyIn, ts: Date.now() }); });
-      }).then(dealAnimation);
+      });
     };
     if (step === "players" && !fresh && !n) $("#nameIn")?.focus({ preventScroll: true });
   }
@@ -666,9 +622,7 @@
     return { id: uid(), name, color: AV_COLORS[state.players.length % AV_COLORS.length], busted: false, final: null };
   }
 
-  /* ----- table: a live game screen, after Apple Sports ----- */
-  // the money in play is the "score", with a game clock under it, then three tabs:
-  // the table itself (tap a seat for its actions), the players list, and the ledger as a feed
+  /* ----- table: the 3D table fills the screen; players and the ledger slide over it ----- */
   let shownPot = null;   // the figure counts up to its new value instead of jumping
   let tableTab = "table", clockTimer = 0;
   const clockText = (ms) => {
@@ -710,39 +664,29 @@
     const tabs = [["table", "Table"], ["players", "Players"], ["ledger", "Ledger"]];
 
     let body = "";
-    if (tableTab === "table") {
-      body = `<div class="reveal" style="--d:2">${tableHTML("table", fresh)}</div>
-        <p class="muted hint center">Tap a seat to rebuy, cash out or bust that player.</p>
-        <div class="row wrap tools center">
+    if (tableTab === "players") {
+      body = `<div class="players reveal" id="players">${playerRows()}</div>
+        <div class="row wrap tools">
           <button class="btn small" id="addLate">Add player <kbd>N</kbd></button>
           <button class="btn small" id="changeBuy">Change buy-in</button>
+          <button class="btn small quiet danger" id="reset">New game</button>
         </div>`;
-    } else if (tableTab === "players") {
-      body = `<div class="card plain-card reveal" style="--d:2"><h3 class="card-title">Players</h3><div class="players" id="players">${playerRows()}</div></div>
-        <div class="row wrap tools center">
-          <button class="btn small" id="addLate">Add player <kbd>N</kbd></button>
-          <button class="btn small" id="changeBuy">Change buy-in</button>
-          <button class="btn small ghost danger" id="reset">New game</button>
-        </div>`;
-    } else {
-      body = `<div class="reveal" style="--d:2">${feedHTML()}</div>`;
-    }
+    } else if (tableTab === "ledger") body = `<div class="reveal">${feedHTML()}</div>`;
 
-    app.innerHTML = `
-      <header class="hero reveal" style="--d:0" id="pot">
-        <span class="hero-kicker">${state.blinds ? `No-limit · ${blindsText(state.blinds)}` : "No-limit hold'em"}</span>
+    hud.innerHTML = `
+      <header class="hero" id="pot">
         <span class="hero-score" id="potTotal">${money(total)}</span>
-        <span class="hero-label">Money in play</span>
-        <span class="hero-clock" id="clock">${state.startedAt ? clockText(Date.now() - state.startedAt) : ""}</span>
-        <span class="hero-meta">${active}/${state.players.length} playing · ${rebuys} rebuy${rebuys === 1 ? "" : "s"}${gone ? ` · ${gone} cashed out` : ""} · ${money(state.buyIn)} buy-in</span>
+        <span class="hero-label">in play${state.blinds ? ` at ${blindsText(state.blinds)}` : ""}</span>
+        <span class="hero-meta"><span id="clock">${state.startedAt ? clockText(Date.now() - state.startedAt) : ""}</span><span>${active} of ${state.players.length} playing</span>${rebuys ? `<span>${rebuys} rebuy${rebuys === 1 ? "" : "s"}</span>` : ""}${gone ? `<span>${gone} cashed out</span>` : ""}</span>
       </header>
-      <nav class="tabs reveal" style="--d:1" role="tablist">
-        ${tabs.map(([k, label]) => `<button class="tab ${k === tableTab ? "on" : ""}" role="tab" aria-selected="${k === tableTab}" data-tab="${k}">${label}</button>`).join("")}
-      </nav>
-      ${body}
-      <div class="bar"><div class="bar-inner">
-        <button class="btn primary block" id="toSettle">Game over, count the chips <kbd>C</kbd></button>
-      </div></div>`;
+      ${tableTab === "table" ? `${seatsHTML("table")}<button class="add-seat" id="addLate">Add player</button>` : ""}`;
+    app.innerHTML = `${body}
+      <div class="bar dock">
+        <nav class="tabs" role="tablist">
+          ${tabs.map(([k, label]) => `<button class="tab ${k === tableTab ? "on" : ""}" role="tab" aria-selected="${k === tableTab}" data-tab="${k}">${label}</button>`).join("")}
+        </nav>
+        <button class="btn primary" id="toSettle">Count chips</button>
+      </div>`;
     countPot(fresh ? 0 : shownPot, total);
 
     // the game clock ticks while this screen is up
@@ -764,7 +708,7 @@
       else if (b.dataset.act === "cashout") openCashOut(p);
       else askBust(p);
     });
-    app.querySelectorAll("[data-open]").forEach((el) => {
+    hud.querySelectorAll("[data-open]").forEach((el) => {
       const open = () => openPlayerSheet(player(el.dataset.open));
       el.onclick = open;
       el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
@@ -774,12 +718,11 @@
     const rs = $("#reset"); if (rs) rs.onclick = confirmReset;
     $("#toSettle").onclick = () => go((s) => { s.stage = "settle"; });
     bindLedger();
-    animateSeats();
   }
 
   // the ledger as a play-by-play feed, newest first, each line marked in the player's colour
   function feedHTML() {
-    if (!state.log.length) return `<div class="card empty">Nothing yet.</div>`;
+    if (!state.log.length) return `<p class="muted">Nothing yet.</p>`;
     const say = (l, p) => ({
       buyin: `${esc(p.name)} buys in for ${money(l.amount)}`,
       rebuy: `${esc(p.name)} rebuys for ${money(l.amount)}`,
@@ -811,7 +754,7 @@
                <button class="btn block" id="shCash">Cash out</button>
                <button class="btn block danger" id="shBust">Bust</button>`
             : `<button class="btn felt block" id="shRebuy">Buy back in</button>`}
-          <button class="btn block ghost" data-close>Cancel</button>
+          <button class="btn block quiet" data-close>Cancel</button>
         </div>
       </div>`, (m) => {
       $("#shRebuy", m).onclick = () => { modal.close(); openRebuy(player(p.id)); };
@@ -845,18 +788,6 @@
     potRaf = requestAnimationFrame(step);
   }
 
-  function ledgerHTML() {
-    if (!state.log.length) return `<div class="card empty">Nothing yet.</div>`;
-    const label = { buyin: "bought in", rebuy: "rebought", bust: "busted out", back: "back in", cashout: "cashed out" };
-    return `<details class="card"><summary>${state.log.length} entr${state.log.length === 1 ? "y" : "ies"}</summary>
-      <ul class="ledger">${[...state.log].reverse().map((l) => {
-        const p = player(l.pid); if (!p) return "";
-        const amt = l.type === "buyin" || l.type === "rebuy" || l.type === "cashout";
-        return `<li><span class="when">${time(l.ts)}</span><span class="grow"><b>${esc(p.name)}</b> ${label[l.type]}</span>
-          ${amt ? `<span class="num">${money(l.amount)}</span>` : ""}
-          <button class="x" data-del="${l.id}" aria-label="Delete entry">×</button></li>`;
-      }).join("")}</ul></details>`;
-  }
   // a player's status is whatever their latest ledger entry says, so deleting an old entry
   // never brings back someone who busted or left again later
   function replayStatus(s, pid) {
@@ -876,11 +807,11 @@
       const p = player(l.pid);
       if ((l.type === "buyin" || l.type === "rebuy") && inPlay() - l.amount < 0)
         return toast("More has been cashed out than that would leave. Delete the cash-out first", false, 4200);
+      sceneFx = { type: l.type === "buyin" || l.type === "rebuy" ? "cashout" : "", owner: l.pid };
       commit((s) => {
         s.log = s.log.filter((x) => x.id !== l.id);
         replayStatus(s, l.pid);
       }, { undoable: true, msg: `Removed ${p ? p.name + "'s " : ""}entry` });
-      const d = app.querySelector("details.card"); if (d) d.open = true;
     });
   }
 
@@ -899,23 +830,22 @@
     render();
   }
   function bust(p) {
-    const card = app.querySelector(`.pcard[data-pid="${p.id}"]`);
+    sceneFx = { type: "bust", owner: p.id };   // the tower topples
     commit((s) => {
       const pp = s.players.find((x) => x.id === p.id);
       pp.busted = true; pp.final = null;
       s.log.push({ id: uid(), pid: p.id, type: "bust", amount: 0, ts: Date.now() });
     }, { undoable: true, msg: `${p.name} busted out` });
-    bustAnimation(p, card);
   }
 
   function rebuy(p, amount) {
-    const wasBusted = p.busted || p.left;
+    sceneFx = { type: "rebuy", owner: p.id, drop: true };   // new chips drop onto the tower
     commit((s) => {
       const pp = s.players.find((x) => x.id === p.id);
       pp.busted = false; pp.left = false; pp.final = null;
       s.log.push({ id: uid(), pid: p.id, type: "rebuy", amount, ts: Date.now() });
     }, { undoable: true, msg: `${p.name} rebought for ${money(amount)}` });
-    rebuyAnimation(p, amount, wasBusted);
+    floatText(`+${money(amount)}`, p);
   }
 
   /* ----- settle ----- */
@@ -962,16 +892,16 @@
         <label class="row"><input type="checkbox" id="anyway" ${approved ? "checked" : ""}/> Settle anyway: ${diff > 0 ? "take" : "share"} ${money(Math.abs(diff))} ${diff > 0 ? "from" : "across"} ${live ? `the ${counted} counted stack${counted === 1 ? "" : "s"}` : `all ${counted} players`} (about ${money(each)} each, to the cent)</label></div></div>`;
     }
 
-    app.innerHTML = `
-      <header class="hero reveal" style="--d:0">
-        <span class="hero-kicker">Final count${state.blinds ? ` · ${blindsText(state.blinds)}` : ""}</span>
+    const netTag = Object.fromEntries(rows.map((r) => [r.p.id, r]));
+    hud.innerHTML = `
+      <header class="hero">
         <span class="hero-score">${money(tout)}</span>
         <span class="hero-label">counted of ${money(tin)} bought in</span>
-        <span class="hero-meta">${missing.length ? `${missing.length} stack${missing.length === 1 ? "" : "s"} to go` : balanced ? "Everything balances" : `Off by ${money(Math.abs(diff))}`}</span>
       </header>
-      <p class="sub center">Enter each final stack in dollars. Busted players sit at $0, and anyone who cashed out is already counted.</p>
-
-      ${sec("Final stacks", `<div class="card">
+      ${seatsHTML("settle", (p) => { const r = netTag[p.id]; return canSettle ? `<em class="${r.net > 0 ? "pos" : r.net < 0 ? "neg" : ""}">${money(r.net, true)}</em>` : `<em>${r.final == null ? "?" : money(r.p.left ? r.cashed : r.final)}</em>`; }, canSettle && rows.length > 4 && innerWidth < 900)}`;
+    app.innerHTML = `
+      ${heading("What's everyone got?")}
+      <div class="stacks reveal" style="--d:1">
         ${rows.map((r) => `
           <div class="stack-row">
             <div class="row">${avatar(r.p)}<div class="grow"><div class="who">${esc(r.p.name)}</div>
@@ -982,28 +912,28 @@
                 ? `<div class="left-amt"><span class="muted">busted</span><b>$0</b></div>`
                 : `<div class="money"><input class="input" type="text" inputmode="decimal" autocomplete="off" data-final="${r.p.id}" value="${r.p.final ?? ""}" placeholder="0" aria-label="${esc(r.p.name)}'s final stack" /></div>`}
           </div>`).join("")}
-      </div>`, 2)}
+      </div>
 
-      ${sec("Balance", balHTML, 3)}
+      <div class="reveal" style="--d:2">${balHTML}</div>
 
       ${canSettle ? `
-        ${sec("E-transfers", transfers.length
+        ${sec("Who pays who", transfers.length
           ? `<ul class="transfers">${transfers.map((t) => `<li>
-              <span class="avatar" style="--av:${t.from.color}">${esc(initials(t.from.name))}</span>
+              ${avatar(t.from)}
               <span><b>${esc(t.from.name)}</b><span class="arrow">→</span><b>${esc(t.to.name)}</b></span>
               <span class="amt">${money(t.amt)}</span></li>`).join("")}</ul>
              <div class="row" style="margin-top:12px"><button class="btn small" id="copy">Copy summary</button></div>`
-          : `<div class="card empty">Everyone broke even. Nobody owes anything.</div>`, 4)}
+          : `<p class="muted">Everyone broke even. Nobody owes anything.</p>`, 3)}
 
         ${sec("Leaderboard", `
           <div class="podium">
-            <div class="card"><div class="lbl"><span class="sym pos">▲</span>Top winner</div><div class="who">${esc(top.p.name)}</div><div class="amt ${top.net > 0 ? "pos" : ""}">${money(top.net, true)}</div></div>
-            <div class="card"><div class="lbl"><span class="sym neg">▼</span>Biggest loser</div><div class="who">${esc(bottom.p.name)}</div><div class="amt ${bottom.net < 0 ? "neg" : ""}">${money(bottom.net, true)}</div></div>
+            <div><div class="lbl">Top winner</div><div class="who">${esc(top.p.name)}</div><div class="amt ${top.net > 0 ? "pos" : ""}">${money(top.net, true)}</div></div>
+            <div><div class="lbl">Biggest loser</div><div class="who">${esc(bottom.p.name)}</div><div class="amt ${bottom.net < 0 ? "neg" : ""}">${money(bottom.net, true)}</div></div>
           </div>
-          <div class="card" style="margin-top:12px">
+          <div>
             <ul class="board ${growBars ? "grow" : ""}">${ranked.map((r, i) => {
               const w = (Math.abs(r.net) / maxAbs) * 50;
-              return `<li><span class="rank">${String(i + 1).padStart(2, "0")}</span>${avatar(r.p)}<span class="nm">${esc(r.p.name)}</span>
+              return `<li><span class="rank">${i + 1}</span>${avatar(r.p)}<span class="nm">${esc(r.p.name)}</span>
                 <span class="bar-wrap"><span class="bar-fill" style="${r.net >= 0 ? `left:50%;width:${w}%;background:var(--green);--o:left` : `right:50%;width:${w}%;background:var(--red);--o:right`}"></span></span>
                 <span class="val ${r.net > 0 ? "pos" : r.net < 0 ? "neg" : "muted"}">${money(r.net, true)}</span></li>`;
             }).join("")}</ul>
@@ -1012,14 +942,14 @@
         ${sec("Save", saved
           ? `<p class="muted lead-in">Saved under Past games on the home screen.</p>`
           : `<p class="muted lead-in">${stale ? "This game changed since you saved it. Saving again updates the copy under Past games." : ""}</p><p class="muted lead-in">Save keeps the date, blinds, players, buy-ins and results on this device, under Past games.</p>
-             <button class="btn small ghost danger" id="newGame2">Start a new game without saving</button>`, 6)}` : ""}
+             <button class="btn small quiet danger" id="newGame2">Start a new game without saving</button>`, 6)}` : ""}
 
-      <div class="bar"><div class="bar-inner">
+      <div class="bar">
         <button class="btn" id="back">Back to table</button>
         ${canSettle && !saved
           ? `<button class="btn primary grow" id="saveGame">${stale ? "Save changes" : "Save game"}</button>`
           : `<button class="btn ${saved ? "primary" : ""} grow" id="newGame">New game</button>`}
-      </div></div>`;
+      </div>`;
 
     // a stack counts as it's typed; a bad one is explained when the field is left
     const applyStack = (id, raw, live) => {
@@ -1209,12 +1139,12 @@
         if (amt.value === "" || !(v >= 0)) { toast("Enter the stack they're leaving with, $0 or more"); return amt.focus(); }
         if (v > inPlay()) return toast(`Only ${money(inPlay())} is in play`);
         modal.close();
+        sceneFx = { type: "cashout", owner: p.id };
         commit((s) => {
           const pp = s.players.find((x) => x.id === p.id);
           pp.left = true; pp.busted = false; pp.final = null;
           s.log.push({ id: uid(), pid: p.id, type: "cashout", amount: v, ts: Date.now() });
         }, { undoable: true, msg: `${p.name} cashed out ${money(v)} (${money(v + before - tin, true)})` });
-        cashOutAnimation(p, v);
       };
     });
   }
@@ -1268,13 +1198,13 @@
         const afterId = $("#after", m).value, bbId = $("#bbOn", m).value;
         modal.close();
         const p = newPlayer(name);
-        withAmount(v, "a buy-in", () => { commit((s) => {
+        withAmount(v, "a buy-in", () => { sceneFx = { type: "rebuy", owner: p.id, drop: true }; commit((s) => {
           const at = s.players.findIndex((x) => x.id === afterId);
           s.players.splice(at < 0 ? s.players.length : at + 1, 0, p);
           s.bbPid = bbId;
           s.log.push({ id: uid(), pid: p.id, type: "buyin", amount: v, ts: Date.now() });
         }, { undoable: true, msg: `${name} bought in for ${money(v)}` });
-        buyInAnimation(p, v); });
+        floatText(`+${money(v)}`, p); });
       };
     });
   }
@@ -1366,152 +1296,17 @@
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
-  function bumpPot() {
-    const t = $("#potTotal"); if (!t) return;
-    t.classList.remove("bump"); void t.offsetWidth; t.classList.add("bump");
-  }
-
-  // chips fly from a source to the pot
-  function chipsToPot(fromEl, count, color) {
-    const pot = $("#pot");
-    const a = center(fromEl), b = center(pot);
-    for (let i = 0; i < count; i++) {
-      const c = color || CHIP_COLORS[i % CHIP_COLORS.length];
-      const el = spawn("fx-chip", "", { left: a.x - 15 + "px", top: a.y - 15 + "px" });
-      el.style.setProperty("--c", c);
-      const dx = b.x - a.x + rand(-30, 30), dy = b.y - a.y + rand(-12, 12);
-      const mx = dx / 2 + rand(-30, 30), my = Math.min(dy / 2, 0) - rand(40, 80);
+  function floatText(text, p) {
+    if (reduced) return;
+    requestAnimationFrame(() => {
+      const at = center(hud.querySelector(`[data-seat="${p.id}"]`) || $("#pot"));
+      const el = spawn("fx-float", esc(text), { left: at.x + "px", top: at.y + "px" });
       animate(el, [
-        { transform: "translate(0,0) scale(.5)", opacity: 0 },
-        { transform: `translate(${mx}px,${my}px) scale(.9)`, opacity: 1, offset: .45 },
-        { transform: `translate(${dx}px,${dy}px) scale(.6)`, opacity: 0 },
-      ], { duration: rand(1000, 1250), delay: i * 70, easing: "cubic-bezier(.65,0,.35,1)" });
-    }
-    setTimeout(bumpPot, reduced ? 0 : 950);
-  }
-
-  function floatText(text, at, color) {
-    const el = spawn("fx-float", esc(text), { left: at.x + "px", top: at.y + "px", color });
-    animate(el, [
-      { transform: "translate(-50%,-30%)", opacity: 0 },
-      { transform: "translate(-50%,-110%)", opacity: 1, offset: .3 },
-      { transform: "translate(-50%,-190%)", opacity: 0 },
-    ], { duration: 1700, easing: "cubic-bezier(.22,1,.36,1)" });
-  }
-
-  function chipBurst(fromEl, color, n = 8) {
-    const a = center(fromEl);
-    for (let i = 0; i < n; i++) {
-      const el = spawn("fx-chip", "", { left: a.x - 15 + "px", top: a.y - 15 + "px" });
-      el.style.setProperty("--c", color || CHIP_COLORS[i % CHIP_COLORS.length]);
-      const ang = (Math.PI * 2 * i) / n + rand(-.2, .2), d = rand(44, 80);
-      animate(el, [
-        { transform: "translate(0,0) scale(.4)", opacity: 0 },
-        { transform: `translate(${Math.cos(ang) * d}px,${Math.sin(ang) * d}px) scale(.75)`, opacity: 1, offset: .55 },
-        { transform: `translate(${Math.cos(ang) * d * 1.15}px,${Math.sin(ang) * d * 1.15}px) scale(.6)`, opacity: 0 },
-      ], { duration: 950, easing: "cubic-bezier(.22,1,.36,1)" });
-    }
-  }
-
-  // a word rises out of its mask, holds, and lifts away
-  function banner(text, color = "var(--ink)", duration = 1950) {
-    const el = spawn("fx-banner", `<span>${esc(text)}</span>`, { color });
-    if (reduced) { el.remove(); return; }
-    el.firstChild.animate([
-      { transform: "translateY(110%)" },
-      { transform: "translateY(0)", offset: .28 },
-      { transform: "translateY(0)", offset: .74 },
-      { transform: "translateY(-110%)" },
-    ], { duration, easing: "cubic-bezier(.22,1,.36,1)", fill: "forwards" }).onfinish = () => el.remove();
-  }
-
-  // BUY-IN: chips leave every seat for the pot
-  function dealAnimation() {
-    requestAnimationFrame(() => {
-      banner("Shuffle up");
-      state.players.forEach((p, i) => {
-        setTimeout(() => {
-          const seat = app.querySelector(`.seat[data-seat="${p.id}"] .avatar`);
-          app.querySelector(`.pcard[data-pid="${p.id}"]`)?.classList.add("flash-in");
-          chipsToPot(seat, 3, CHIP_COLORS[i % CHIP_COLORS.length]);
-        }, 260 + i * 150);
-      });
-    });
-  }
-  function buyInAnimation(p, amount) {
-    requestAnimationFrame(() => {
-      const card = app.querySelector(`.pcard[data-pid="${p.id}"]`);
-      if (card) card.classList.add("flash-in");
-      const seat = app.querySelector(`.seat[data-seat="${p.id}"] .avatar`);
-      floatText(`+${money(amount)}`, center(seat), "var(--green)");
-      chipsToPot(seat, 6, p.color);
-      banner(`Welcome, ${p.name}`);
-    });
-  }
-
-  // REBUY: the seat sends chips to the pot; a busted player comes back
-  function rebuyAnimation(p, amount, wasBusted) {
-    requestAnimationFrame(() => {
-      const card = app.querySelector(`.pcard[data-pid="${p.id}"]`);
-      if (card) { card.classList.remove("flash-in"); void card.offsetWidth; card.classList.add("flash-in"); }
-      const seat = app.querySelector(`.seat[data-seat="${p.id}"] .avatar`);
-      floatText(`+${money(amount)}`, center(seat), "var(--green)");
-      chipBurst(seat, null, 8);
-      setTimeout(() => chipsToPot(seat, Math.min(10, 3 + Math.round(amount / state.buyIn) * 2)), 280);
-      banner(wasBusted ? "Back from the dead" : amount > state.buyIn ? "Reloading" : "Rebuy");
-    });
-  }
-
-  // BUST: the card shudders once, thin red fracture lines draw out from the seat and fade
-  function bustAnimation(p, oldCard) {
-    requestAnimationFrame(() => {
-      const card = app.querySelector(`.pcard[data-pid="${p.id}"]`);
-      if (card) card.classList.add("shake");
-      const seat = app.querySelector(`.seat[data-seat="${p.id}"] .avatar`);
-      const at = center(seat || card || oldCard);
-      if (reduced) return;
-      const svgNS = "http://www.w3.org/2000/svg";
-      const svg = document.createElementNS(svgNS, "svg");
-      svg.setAttribute("class", "fx-crack");
-      svg.setAttribute("width", innerWidth); svg.setAttribute("height", innerHeight);
-      for (let i = 0; i < 7; i++) {
-        let x = at.x, y = at.y, d = `M${x},${y}`;
-        const ang = (Math.PI * 2 * i) / 7 + rand(-.25, .25);
-        for (let s = 0; s < 4; s++) {
-          const len = rand(26, 56), a2 = ang + rand(-.45, .45);
-          x += Math.cos(a2) * len; y += Math.sin(a2) * len; d += ` L${x.toFixed(1)},${y.toFixed(1)}`;
-        }
-        const path = document.createElementNS(svgNS, "path");
-        path.setAttribute("d", d); path.setAttribute("fill", "none");
-        path.setAttribute("stroke", "var(--red)"); path.setAttribute("stroke-width", "1.2");
-        path.setAttribute("pathLength", "1");
-        path.style.strokeDasharray = 1; path.style.strokeDashoffset = 1;
-        path.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 560, delay: i * 35, fill: "forwards", easing: "cubic-bezier(.22,1,.36,1)" });
-        svg.appendChild(path);
-      }
-      fx.appendChild(svg);
-      svg.animate([{ opacity: 1 }, { opacity: 1, offset: .55 }, { opacity: 0 }], { duration: 1800, fill: "forwards" }).onfinish = () => svg.remove();
-      banner(`${p.name} is out`, "var(--red)");
-    });
-  }
-
-  // CASH OUT: chips travel from the money-in-play figure back to the seat
-  function cashOutAnimation(p, amount) {
-    requestAnimationFrame(() => {
-      const seat = app.querySelector(`.seat[data-seat="${p.id}"] .avatar`);
-      const from = center($("#pot")), to = center(seat);
-      if (!reduced) for (let i = 0; i < 5; i++) {
-        const el = spawn("fx-chip", "", { left: from.x - 15 + "px", top: from.y - 15 + "px" });
-        el.style.setProperty("--c", CHIP_COLORS[i % CHIP_COLORS.length]);
-        const dx = to.x - from.x + rand(-20, 20), dy = to.y - from.y + rand(-10, 10);
-        animate(el, [
-          { transform: "translate(0,0) scale(.5)", opacity: 0 },
-          { transform: `translate(${dx / 2}px,${dy / 2 - 50}px) scale(.9)`, opacity: 1, offset: .45 },
-          { transform: `translate(${dx}px,${dy}px) scale(.6)`, opacity: 0 },
-        ], { duration: rand(1000, 1250), delay: i * 70, easing: "cubic-bezier(.65,0,.35,1)" });
-      }
-      floatText(money(amount), center(seat), "var(--ink)");
-      banner(`${p.name} cashes out`);
+        { transform: "translate(-50%,-60%) scale(.8)", opacity: 0 },
+        { transform: "translate(-50%,-170%) scale(1)", opacity: 1, offset: .25 },
+        { transform: "translate(-50%,-190%) scale(1)", opacity: 1, offset: .7 },
+        { transform: "translate(-50%,-260%) scale(1)", opacity: 0 },
+      ], { duration: 1900, easing: "cubic-bezier(.22,1,.36,1)" });
     });
   }
 
