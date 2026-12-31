@@ -326,23 +326,26 @@
     const ps = state.players;
     const n = ps.length;
     const crowd = n >= 7;
-    const aspect = crowd && matchMedia("(max-width: 560px)").matches ? 1 / 1.12 : 0.56;
+    const narrow = matchMedia("(max-width: 560px)").matches;
+    const aspect = crowd && narrow ? 1 / 1.12 : 0.56;
     const seats = ps.map((p, i) => {
       const a = Math.PI / 2 + (i * 2 * Math.PI) / Math.max(n, 1);
       const [x, y] = project(50 + 50 * Math.cos(a), 50 + 50 * Math.sin(a), aspect);
-      const [sx, sy] = project(50 + 32 * Math.cos(a), 48 + 21 * Math.sin(a), aspect);   // stack spot on the felt
+      // stack spot on the felt; on a phone the far seats' stacks tuck in, clear of the name tags
+      const tuck = narrow && !crowd && Math.sin(a) < -0.3;
+      const [sx, sy] = project(50 + (tuck ? 17 : 32) * Math.cos(a), (tuck ? 52 : 48) + 21 * Math.sin(a), aspect);
       const tin = totalIn(p.id);
       const stack = mode === "table" && tin > 0 && seated(p)
         ? `<div class="felt-stack" style="left:${sx}%;top:${sy}%">${clusterHTML(tin, CHIP_COLORS[i % 7])}</div>` : "";
       const tag = p.left ? `left · ${money(totalOut(p.id))}` : p.busted ? "out" : money(tin);
-      return `${stack}<div class="seat ${seated(p) ? "" : "out"} ${p.left ? "left" : ""}" data-seat="${p.id}" data-x="${x}" data-y="${y}" style="left:${x}%;top:${y}%">
+      const tap = mode === "table" ? ` data-open="${p.id}" role="button" tabindex="0" aria-label="${esc(p.name)}: actions"` : "";
+      return `${stack}<div class="seat ${seated(p) ? "" : "out"} ${p.left ? "left" : ""}" data-seat="${p.id}" data-x="${x}" data-y="${y}" style="left:${x}%;top:${y}%"${tap}>
           ${avatar(p)}
           <span class="seat-tag"><b title="${esc(p.name)}">${esc(p.name)}</b>${mode === "table" ? `<em>${tag}</em>` : ""}</span>
           ${mode === "setup" ? `<button class="seat-x" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">×</button>` : ""}
         </div>`;
     }).join("");
-    const label = mode === "table"
-      ? (state.blinds ? `No-limit · ${blindsText(state.blinds)}` : "No-limit hold'em")
+    const label = mode === "table" ? ""   // the blinds are in the header
       : n ? `${n} seat${n === 1 ? "" : "s"} taken` : "Add a player to take a seat";
     const center = `<div class="felt-center"><span class="felt-label">${label}</span></div>`;
     return `<div class="poker ${mode} ${crowd ? "crowd" : ""} ${draw && !reduced ? "draw" : ""}">
@@ -619,6 +622,7 @@
     const st = $("#start");
     if (st) st.onclick = () => {
       go((s) => {
+        tableTab = "table";
         s.stage = "table";
         s.startedAt = Date.now();
         if (s.blinds) s.chips = { key: `${s.blinds.sb}/${s.blinds.bb}`, set: chipSetFor(s.blinds) };
@@ -632,83 +636,166 @@
     return { id: uid(), name, color: AV_COLORS[state.players.length % AV_COLORS.length], busted: false, final: null };
   }
 
-  /* ----- table ----- */
-  let shownPot = null;   // the pot figure counts up to its new value instead of jumping
+  /* ----- table: a live game screen, after Apple Sports ----- */
+  // the money in play is the "score", with a game clock under it, then three tabs:
+  // the table itself (tap a seat for its actions), the players list, and the ledger as a feed
+  let shownPot = null;   // the figure counts up to its new value instead of jumping
+  let tableTab = "table", clockTimer = 0;
+  const clockText = (ms) => {
+    const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+  };
+  function playerRows() {
+    return state.players.map((p) => {
+      const n = entries(p.id), tin = totalIn(p.id), tout = totalOut(p.id);
+      const tag = p.left ? `<span class="tag">left</span>` : p.busted ? `<span class="tag bust">out</span>` : n > 1 ? `<span class="tag">×${n}</span>` : "";
+      const meta = p.left
+        ? `cashed out ${money(tout)} · <span class="${tout - tin >= 0 ? "pos" : "neg"}">${money(tout - tin, true)}</span>`
+        : `${n} buy-in${n === 1 ? "" : "s"}${tout ? ` · cashed ${money(tout)}` : ""}`;
+      return `
+      <div class="pcard ${seated(p) ? "" : "busted"} ${p.left ? "left" : ""}" data-pid="${p.id}">
+        ${avatar(p)}
+        <div class="info">
+          <div class="name">${esc(p.name)}${tag}</div>
+          <div class="meta">${meta}</div>
+        </div>
+        <div class="in">${money(tin)}<small>in</small></div>
+        <div class="actions">
+          ${seated(p)
+            ? `<button class="btn small" data-act="rebuy" data-pid="${p.id}" aria-label="Rebuy for ${esc(p.name)}">Rebuy</button>
+               <button class="btn small" data-act="cashout" data-pid="${p.id}" aria-label="Cash out ${esc(p.name)}">Cash out</button>
+               ${pendingBust && pendingBust.id === p.id
+                 ? `<button class="btn small danger confirm" data-act="bust" data-pid="${p.id}" aria-label="Confirm ${esc(p.name)} is out">Tap to confirm</button>`
+                 : `<button class="btn small danger" data-act="bust" data-pid="${p.id}" aria-label="Bust ${esc(p.name)}">Bust</button>`}`
+            : `<button class="btn small felt" data-act="rebuy" data-pid="${p.id}" aria-label="Buy ${esc(p.name)} back in">Buy back in</button>`}
+        </div>
+      </div>`;
+    }).join("");
+  }
   function renderTable(fresh) {
-    const total = inPlay();   // everything bought in so far, not a hand's pot
+    const total = inPlay();   // everything bought in so far, less early cash-outs; not a hand's pot
     const active = state.players.filter(seated).length;
     const rebuys = state.log.filter((l) => l.type === "rebuy").length;
     const gone = state.players.filter((p) => p.left).length;
+    const tabs = [["table", "Table"], ["players", "Players"], ["ledger", "Ledger"]];
+
+    let body = "";
+    if (tableTab === "table") {
+      body = `<div class="reveal" style="--d:2">${tableHTML("table", fresh)}</div>
+        <p class="muted hint center">Tap a seat to rebuy, cash out or bust that player.</p>
+        <div class="row wrap tools center">
+          <button class="btn small" id="addLate">Add player <kbd>N</kbd></button>
+          <button class="btn small" id="changeBuy">Change buy-in</button>
+        </div>`;
+    } else if (tableTab === "players") {
+      body = `<div class="card plain-card reveal" style="--d:2"><h3 class="card-title">Players</h3><div class="players" id="players">${playerRows()}</div></div>
+        <div class="row wrap tools center">
+          <button class="btn small" id="addLate">Add player <kbd>N</kbd></button>
+          <button class="btn small" id="changeBuy">Change buy-in</button>
+          <button class="btn small ghost danger" id="reset">New game</button>
+        </div>`;
+    } else {
+      body = `<div class="reveal" style="--d:2">${feedHTML()}</div>`;
+    }
 
     app.innerHTML = `
-      <div class="bank reveal" style="--d:0" id="pot">
-        <div class="bank-fig">
-          <span class="bank-lbl">Money in play</span>
-          <span class="bank-val" id="potTotal">${money(total)}</span>
-        </div>
-        <div class="bank-meta">
-          <span><b>${active}/${state.players.length}</b> playing</span>
-          <span><b>${rebuys}</b> rebuy${rebuys === 1 ? "" : "s"}</span>
-          ${gone ? `<span><b>${gone}</b> cashed out</span>` : ""}
-          <span><b>${money(state.buyIn)}</b> buy-in</span>
-        </div>
-      </div>
-      <div class="reveal" style="--d:1">${tableHTML("table", fresh)}</div>
-
-      ${sec(`Players <span class="muted mono">${String(state.players.length).padStart(2, "0")}</span>`, `
-        <div class="players" id="players">
-          ${state.players.map((p) => {
-            const n = entries(p.id), tin = totalIn(p.id), tout = totalOut(p.id);
-            const tag = p.left ? `<span class="tag">left</span>` : p.busted ? `<span class="tag bust">out</span>` : n > 1 ? `<span class="tag">×${n}</span>` : "";
-            const meta = p.left
-              ? `cashed out ${money(tout)} · <span class="${tout - tin >= 0 ? "pos" : "neg"}">${money(tout - tin, true)}</span>`
-              : `${n} buy-in${n === 1 ? "" : "s"}${tout ? ` · cashed ${money(tout)}` : ""}`;
-            return `
-            <div class="pcard ${seated(p) ? "" : "busted"} ${p.left ? "left" : ""}" data-pid="${p.id}">
-              ${avatar(p)}
-              <div class="info">
-                <div class="name">${esc(p.name)}${tag}</div>
-                <div class="meta">${meta}</div>
-              </div>
-              <div class="in">${money(tin)}<small>in</small></div>
-              <div class="actions">
-                ${seated(p)
-                  ? `<button class="btn small" data-act="rebuy" data-pid="${p.id}" aria-label="Rebuy for ${esc(p.name)}">Rebuy</button>
-                     <button class="btn small" data-act="cashout" data-pid="${p.id}" aria-label="Cash out ${esc(p.name)}">Cash out</button>
-                     ${pendingBust && pendingBust.id === p.id
-                       ? `<button class="btn small danger confirm" data-act="bust" data-pid="${p.id}" aria-label="Confirm ${esc(p.name)} is out">Tap to confirm</button>`
-                       : `<button class="btn small danger" data-act="bust" data-pid="${p.id}" aria-label="Bust ${esc(p.name)}">Bust</button>`}`
-                  : `<button class="btn small felt" data-act="rebuy" data-pid="${p.id}" aria-label="Buy ${esc(p.name)} back in">Buy back in</button>`}
-              </div>
-            </div>`;
-          }).join("")}
-        </div>
-        <div class="row wrap tools">
-          <button class="btn small ghost" id="addLate">Add player <kbd>N</kbd></button>
-          <button class="btn small ghost" id="changeBuy">Change buy-in</button>
-          <span class="grow"></span>
-          <button class="btn small ghost danger" id="reset">New game</button>
-        </div>`, 2)}
-
-      ${sec("Ledger", ledgerHTML(), 3)}
-
+      <header class="hero reveal" style="--d:0" id="pot">
+        <span class="hero-kicker">${state.blinds ? `No-limit · ${blindsText(state.blinds)}` : "No-limit hold'em"}</span>
+        <span class="hero-score" id="potTotal">${money(total)}</span>
+        <span class="hero-label">Money in play</span>
+        <span class="hero-clock" id="clock">${state.startedAt ? clockText(Date.now() - state.startedAt) : ""}</span>
+        <span class="hero-meta">${active}/${state.players.length} playing · ${rebuys} rebuy${rebuys === 1 ? "" : "s"}${gone ? ` · ${gone} cashed out` : ""} · ${money(state.buyIn)} buy-in</span>
+      </header>
+      <nav class="tabs reveal" style="--d:1" role="tablist">
+        ${tabs.map(([k, label]) => `<button class="tab ${k === tableTab ? "on" : ""}" role="tab" aria-selected="${k === tableTab}" data-tab="${k}">${label}</button>`).join("")}
+      </nav>
+      ${body}
       <div class="bar"><div class="bar-inner">
         <button class="btn primary block" id="toSettle">Game over, count the chips <kbd>C</kbd></button>
       </div></div>`;
     countPot(fresh ? 0 : shownPot, total);
 
+    // the game clock ticks while this screen is up
+    clearInterval(clockTimer);
+    if (state.startedAt) clockTimer = setInterval(() => {
+      const c = $("#clock");
+      if (!c || state.stage !== "table" || home) return clearInterval(clockTimer);
+      c.textContent = clockText(Date.now() - state.startedAt);
+    }, 1000);
+
+    app.querySelectorAll("[data-tab]").forEach((t) => t.onclick = () => {
+      if (t.dataset.tab === tableTab) return;
+      tableTab = t.dataset.tab;
+      screenSwap(() => { render(); const on = $(".tab.on"); if (on) on.focus({ preventScroll: true }); });
+    });
     app.querySelectorAll("[data-act]").forEach((b) => b.onclick = () => {
       const p = player(b.dataset.pid);
       if (b.dataset.act === "rebuy") openRebuy(p);
       else if (b.dataset.act === "cashout") openCashOut(p);
       else askBust(p);
     });
-    $("#addLate").onclick = openAddLate;
-    $("#changeBuy").onclick = openChangeBuy;
-    $("#reset").onclick = confirmReset;
+    app.querySelectorAll("[data-open]").forEach((el) => {
+      const open = () => openPlayerSheet(player(el.dataset.open));
+      el.onclick = open;
+      el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+    });
+    const al = $("#addLate"); if (al) al.onclick = openAddLate;
+    const cb = $("#changeBuy"); if (cb) cb.onclick = openChangeBuy;
+    const rs = $("#reset"); if (rs) rs.onclick = confirmReset;
     $("#toSettle").onclick = () => go((s) => { s.stage = "settle"; });
     bindLedger();
     animateSeats();
+  }
+
+  // the ledger as a play-by-play feed, newest first, each line marked in the player's colour
+  function feedHTML() {
+    if (!state.log.length) return `<div class="card empty">Nothing yet.</div>`;
+    const say = (l, p) => ({
+      buyin: `${esc(p.name)} buys in for ${money(l.amount)}`,
+      rebuy: `${esc(p.name)} rebuys for ${money(l.amount)}`,
+      bust: `${esc(p.name)} is out`,
+      back: `${esc(p.name)} is back in`,
+      cashout: `${esc(p.name)} cashes out ${money(l.amount)}`,
+    })[l.type];
+    return `<ul class="feed">${[...state.log].reverse().map((l) => {
+      const p = player(l.pid); if (!p) return "";
+      return `<li class="play ${l.type}" style="--av:${p.color}">
+        <span class="play-text">${say(l, p)}</span>
+        <span class="play-time">${time(l.ts)}</span>
+        <button class="x" data-del="${l.id}" aria-label="Delete this entry">×</button>
+      </li>`;
+    }).join("")}</ul>`;
+  }
+
+  // tapping a seat: an iOS-style sheet with that player's actions
+  function openPlayerSheet(p) {
+    if (!p) return;
+    const n = entries(p.id), tin = totalIn(p.id), tout = totalOut(p.id);
+    const status = p.left ? `Cashed out ${money(tout)}` : p.busted ? "Busted" : "Playing";
+    openModal(`
+      <div class="sheet">
+        <div class="sheet-head">${avatar(p)}<div><h3>${esc(p.name)}</h3><p class="muted">${status} · ${money(tin)} in over ${n} buy-in${n === 1 ? "" : "s"}</p></div></div>
+        <div class="sheet-actions">
+          ${seated(p)
+            ? `<button class="btn felt block" id="shRebuy">Rebuy</button>
+               <button class="btn block" id="shCash">Cash out</button>
+               <button class="btn block danger" id="shBust">Bust</button>`
+            : `<button class="btn felt block" id="shRebuy">Buy back in</button>`}
+          <button class="btn block ghost" data-close>Cancel</button>
+        </div>
+      </div>`, (m) => {
+      $("#shRebuy", m).onclick = () => { modal.close(); openRebuy(player(p.id)); };
+      const c = $("#shCash", m); if (c) c.onclick = () => { modal.close(); openCashOut(player(p.id)); };
+      const bb = $("#shBust", m);
+      if (bb) {
+        let armed = 0;
+        bb.onclick = () => {
+          if (!armed) { armed = Date.now(); bb.textContent = `Tap again: ${p.name} is out`; bb.classList.add("confirm"); return; }
+          if (Date.now() - armed < 400) return;
+          modal.close(); bust(player(p.id));
+        };
+      }
+    });
   }
 
   let potRaf = 0;
@@ -819,7 +906,7 @@
   }
 
   let boardShown = false;
-  let typing = null, typeTimer = 0;   // the stack being typed, kept as typed while the screen redraws
+  let typing = null; const pendingStacks = new Map();   // the stack being typed, kept as typed while the screen redraws
   function renderSettle() {
     const { rows, missing, tin, tout, diff, diffC, balanced, canSettle, approved } = computeSettle();
     const transfers = canSettle ? transfersFor(rows) : [];
@@ -844,8 +931,13 @@
     }
 
     app.innerHTML = `
-      ${heading("Count", "the chips.")}
-      <p class="sub">Enter each final stack in dollars. Busted players sit at $0, and anyone who cashed out is already counted.</p>
+      <header class="hero reveal" style="--d:0">
+        <span class="hero-kicker">Final count${state.blinds ? ` · ${blindsText(state.blinds)}` : ""}</span>
+        <span class="hero-score">${money(tout)}</span>
+        <span class="hero-label">counted of ${money(tin)} bought in</span>
+        <span class="hero-meta">${missing.length ? `${missing.length} stack${missing.length === 1 ? "" : "s"} to go` : balanced ? "Everything balances" : `Off by ${money(Math.abs(diff))}`}</span>
+      </header>
+      <p class="sub center">Enter each final stack in dollars. Busted players sit at $0, and anyone who cashed out is already counted.</p>
 
       ${sec("Final stacks", `<div class="card">
         ${rows.map((r) => `
@@ -910,29 +1002,43 @@
       const p = player(id);
       if (!p || p.final === v) return;
       const wasBalanced = computeSettle().balanced;
-      const keep = live && typing && typing.id === id ? { ...typing } : null;   // the redraw blurs the field
+      // the redraw replaces every field, so carry over whichever one has focus: it may already
+      // be the next player's, with a number half typed
+      const act = document.activeElement, fid = act && act.dataset ? act.dataset.final : null;
+      const keep = fid ? { id: fid, raw: act.value, at: act.selectionStart, end: act.selectionEnd } : null;
+      typing = keep;
       commit((s) => { s.players.find((x) => x.id === id).final = v; });
       if (keep) {
         typing = keep;
-        const el = app.querySelector(`[data-final="${id}"]`);
-        if (el) { el.value = keep.raw; el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.at, keep.at); } catch (_) {} }
+        const el = app.querySelector(`[data-final="${keep.id}"]`);
+        if (el) { el.value = keep.raw; el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.at, keep.end); } catch (_) {} }
       }
       if (!wasBalanced && computeSettle().balanced) confetti();
+    };
+    // each field waits on its own timer, so typing in one never drops another's number
+    const queueStack = (id, raw, live, ms) => {
+      const was = pendingStacks.get(id); if (was) clearTimeout(was.timer);
+      const run = () => { pendingStacks.delete(id); if (state.stage === "settle") applyStack(id, raw, live); };
+      pendingStacks.set(id, { run, timer: setTimeout(run, ms) });
+    };
+    const flushStacks = () => {
+      const all = [...pendingStacks.values()];
+      all.forEach((x) => { clearTimeout(x.timer); x.run(); });
+      return all.length > 0;
     };
     app.querySelectorAll("[data-final]").forEach((inp) => {
       const id = inp.dataset.final;
       inp.oninput = () => {
         typing = { id, raw: inp.value, at: inp.selectionStart };
-        clearTimeout(typeTimer);
-        typeTimer = setTimeout(() => applyStack(id, inp.value, true), 220);
+        queueStack(id, inp.value, true, 220);
       };
-      inp.onchange = () => { clearTimeout(typeTimer); typing = null; applyStack(id, inp.value, false); };
+      inp.onchange = () => queueStack(id, inp.value, false, 0);   // after focus has moved on
       inp.onblur = () => { setTimeout(() => { if (typing && typing.id === id && document.activeElement?.dataset?.final !== id) typing = null; }, 0); };
       inp.onkeydown = (e) => {
         if (e.key !== "Enter") return;
         e.preventDefault();
         const all = [...app.querySelectorAll("[data-final]")], next = all[all.indexOf(inp) + 1];
-        inp.blur(); applyStack(id, inp.value, false);
+        inp.blur(); queueStack(id, inp.value, false, 0); flushStacks();
         if (next) app.querySelector(`[data-final="${next.dataset.final}"]`)?.focus();
       };
     });
@@ -943,8 +1049,11 @@
     }
     const any = $("#anyway"); if (any) any.onchange = () => commit((s) => { s.settleAnyway = any.checked ? diffC : false; });
     const cp = $("#copy"); if (cp) cp.onclick = () => copySummary(transfers, ranked);
-    [$("#saveGame"), $("#saveGame2")].forEach((b) => { if (b) b.onclick = () => saveGame(rows, transfers, tin); });
-    $("#back").onclick = () => go((s) => { s.stage = "table"; });
+    [$("#saveGame"), $("#saveGame2")].forEach((b) => { if (b) b.onclick = () => {
+      if (flushStacks()) { const again = $("#" + b.id); if (again) again.click(); return; }   // save what was just typed
+      saveGame(rows, transfers, tin);
+    }; });
+    $("#back").onclick = () => { flushStacks(); go((s) => { s.stage = "table"; }); };
     [$("#newGame"), $("#newGame2")].forEach((b) => { if (b) b.onclick = confirmReset; });
   }
 
@@ -993,8 +1102,8 @@
 
   function amountPicker(def) {
     const opts = [...new Set([def / 2, def, def * 1.5, def * 2].map(cents))].filter((v) => v > 0);
-    return `<div class="quick">${opts.map((v) => `<button type="button" class="btn small ${v === def ? "primary" : ""}" data-q="${v}">${money(v)}</button>`).join("")}</div>
-      <div class="money"><input id="amt" class="input num" type="number" inputmode="decimal" min="0.01" max="${MAX_AMOUNT}" step="0.01" value="${def}" aria-label="Amount" /></div>
+    return `<div class="money amount-big"><input id="amt" class="input num" type="number" inputmode="decimal" min="0.01" max="${MAX_AMOUNT}" step="0.01" value="${def}" aria-label="Amount" /></div>
+      <div class="quick">${opts.map((v) => `<button type="button" class="btn small ${v === def ? "primary" : ""}" data-q="${v}">${money(v)}</button>`).join("")}</div>
       <div id="bd">${breakdownHTML(def, 0, true)}</div>`;
   }
   function bindPicker(m) {
