@@ -1,6 +1,6 @@
 # chipme ♠
 
-A minimal poker buy-in counter and settle-up ledger. No build step, no backend: `index.html`, `styles.css`, `chips.js`, `settle.js`, `app.js` and `stage.js` (the 3D table, drawn with the bundled copy of three.js in `vendor/`). Fonts are bundled in `fonts/`, so nothing loads from other sites.
+A minimal poker buy-in counter and settle-up ledger. No build step, no backend: `index.html`, `styles.css`, `chips.js`, `settle.js`, `app.js` and `stage.js` (the 3D table, drawn with the bundled copy of three.js in `vendor/`). Its leather, velvet and walnut are CC0 scans from Poly Haven in `textures/`. Fonts are bundled in `fonts/`, so nothing loads from other sites.
 
 ## Features
 - Setup is four short screens, one question each: who's playing (a drawn table, one seat per friend), the buy-in ($20, $25, $50 or the purple C chip for any amount), the blinds, and the chips; a row of steps on top shows the answers and steps back to any of them

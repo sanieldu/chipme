@@ -7,6 +7,7 @@ const host = document.getElementById("stage"), canvas = document.getElementById(
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const H = 0.17;                    // chip thickness, radius is 1
 const MAX_LAYERS = 34;
+let sharp = 2;                     // most pixels drawn per screen pixel
 
 let renderer;
 try { renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" }); } catch (_) {}
@@ -15,61 +16,96 @@ if (renderer) start(); else document.documentElement.classList.add("no-gl");
 function start() {
   document.documentElement.classList.add("gl");
   renderer.outputColorSpace = T.SRGBColorSpace;
-  renderer.toneMapping = T.NeutralToneMapping;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
 
   const scene = new T.Scene();
   const cam = new T.PerspectiveCamera(28, 1, 0.5, 200);
 
-  /* ---- light: a softbox studio, drawn as a small room of glowing panels ---- */
+  /* ---- light: one warm pendant over the table, in a dark room ---- */
   const room = new T.Scene();
-  const panel = (x, y, z, w, h, d, v) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshBasicMaterial({ color: new T.Color(v, v, v) })); m.position.set(x, y, z); room.add(m); };
-  { const m = new T.Mesh(new T.BoxGeometry(20, 20, 20), new T.MeshBasicMaterial({ color: new T.Color(0.42, 0.43, 0.46), side: T.BackSide })); room.add(m); }
-  panel(0, 9.5, -1, 9, 0.2, 5, 7); panel(-9.5, 3, 2, 0.2, 6, 7, 3.4); panel(9.5, 4, -3, 0.2, 5, 5, 2.4); panel(0, 3, 9.5, 8, 2, 0.2, 1.6);
+  const panel = (x, y, z, w, h, d, r, g, b) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshBasicMaterial({ color: new T.Color(r, g, b) })); m.position.set(x, y, z); room.add(m); };
+  { const m = new T.Mesh(new T.BoxGeometry(20, 20, 20), new T.MeshBasicMaterial({ color: new T.Color(0.085, 0.075, 0.07), side: T.BackSide })); room.add(m); }
+  panel(0, 9.6, -2, 8, 0.2, 2.2, 9, 7.4, 5.6); panel(-9.6, 4, -3, 0.2, 5, 5, 1.1, 1.3, 1.7); panel(9.6, 5, 2, 0.2, 4, 6, 1.5, 1.15, 0.8); panel(0, 3, -9.6, 14, 1.2, 0.2, 2.2, 1.8, 1.4);
   const pm = new T.PMREMGenerator(renderer);
-  scene.environment = pm.fromScene(room, 0.03).texture;
-  const key = new T.DirectionalLight(0xffffff, 2.3);
-  key.position.set(-5, 13, 5); key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 5; key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
-  Object.assign(key.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 40 });
-  const sky = new T.HemisphereLight(0xffffff, 0x8890b0, 0.5);
-  scene.add(key, sky);
+  scene.environment = pm.fromScene(room, 0.025).texture;
+  const key = new T.SpotLight(0xffe9d2, 4.1, 0, 0.86, 1, 0);
+  key.position.set(-3.5, 17, 3.5); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 5; key.shadow.bias = -0.0006; key.shadow.normalBias = 0.02;
+  key.shadow.camera.near = 6; key.shadow.camera.far = 34;
+  const back = new T.DirectionalLight(0x9fb4ff, 0.5); back.position.set(4, 5, -12);
+  scene.add(key, back);
 
-  /* ---- the table: an oval of blue suede in a satin metal rim ---- */
-  const noise = document.createElement("canvas"); noise.width = noise.height = 256;
-  { const c = noise.getContext("2d"), d = c.createImageData(256, 256); for (let i = 0; i < d.data.length; i += 4) { const v = 214 + Math.random() * 41; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } c.putImageData(d, 0, 0); }
-  const nap = new T.CanvasTexture(noise); nap.wrapS = nap.wrapT = T.RepeatWrapping; nap.repeat.set(9, 9); nap.colorSpace = T.SRGBColorSpace;
-  const SEG = 144;
-  // sweeps a profile of [outward, height] points around an ellipse, or fills it when there is no profile
-  function ring(profile) {
-    const n = profile.length, g = new T.BufferGeometry(), idx = [];
-    g.setAttribute("position", new T.BufferAttribute(new Float32Array((SEG + 1) * n * 3), 3));
-    g.setAttribute("uv", new T.BufferAttribute(new Float32Array((SEG + 1) * n * 2), 2));
-    for (let i = 0; i < SEG; i++) for (let j = 0; j < n - 1; j++) { const a = i * n + j, b = a + n; idx.push(a, a + 1, b, b, a + 1, b + 1); }
-    g.setIndex(idx); g.userData.profile = profile; return g;
+  /* ---- the table: velvet, a brass line, a walnut racetrack and a stitched leather rail ----
+     Leather, velvet and walnut are Poly Haven scans (CC0). */
+  const loader = new T.TextureLoader();
+  const tex = (name, color) => { const t = loader.load("textures/" + name + ".jpg", () => wake()); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; if (color) t.colorSpace = T.SRGBColorSpace; return t; };
+  const SEG = 240;
+  // a racetrack outline, walked at even speed from the near middle: [x, z, outward x, outward z, distance]
+  function track(rx, rz, k) {
+    const r = Math.min(rx, rz), sx = rx - r, sz = rz - r, q = (Math.PI / 2) * r, total = 4 * (q + sx + sz);
+    let d = (((k % 1) + 1) % 1) * total; const at = d;
+    const arc = (cx, cz, a) => [cx + Math.cos(a) * r, cz + Math.sin(a) * r, Math.cos(a), Math.sin(a), at];
+    if (d < sx) return [-d, rz, 0, 1, at]; d -= sx;
+    if (d < q) return arc(-sx, sz, Math.PI / 2 + d / r); d -= q;
+    if (d < 2 * sz) return [-rx, sz - d, -1, 0, at]; d -= 2 * sz;
+    if (d < q) return arc(-sx, -sz, Math.PI + d / r); d -= q;
+    if (d < 2 * sx) return [-sx + d, -rz, 0, -1, at]; d -= 2 * sx;
+    if (d < q) return arc(sx, -sz, Math.PI * 1.5 + d / r); d -= q;
+    if (d < 2 * sz) return [rx, -sz + d, 1, 0, at]; d -= 2 * sz;
+    if (d < q) return arc(sx, sz, d / r); d -= q;
+    return [sx - d, rz, 0, 1, at];
+  }
+  // sweeps [outward, height] points around the outline; u runs along it, v across it
+  function ring(profile, size) {
+    const n = profile.length, g = new T.BufferGeometry(), idx = [], v = [0];
+    for (let j = 1; j < n; j++) v.push(v[j - 1] + Math.hypot(profile[j][0] - profile[j - 1][0], profile[j][1] - profile[j - 1][1]));
+    g.setAttribute("position", new T.BufferAttribute(new Float32Array((SEG + 1) * n * 3), 3)); g.setAttribute("uv", new T.BufferAttribute(new Float32Array((SEG + 1) * n * 2), 2));
+    for (let i = 0; i < SEG; i++) for (let j = 0; j < n - 1; j++) { const a = i * n + j, b = a + n; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    g.setIndex(idx); g.userData = { profile, v, size }; return g;
   }
   function shape(g, rx, rz) {
-    const P = g.attributes.position, U = g.attributes.uv, pr = g.userData.profile;
+    const P = g.attributes.position, U = g.attributes.uv, { profile, v, size } = g.userData, around = Math.max(1, Math.round((track(rx, rz, 0.99999)[4]) / size));
     for (let i = 0, k = 0; i <= SEG; i++) {
-      const a = (i / SEG) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-      let nx = c / rx, nz = s / rz; const l = Math.hypot(nx, nz); nx /= l; nz /= l;
-      for (const [o, y, fill] of pr) {
-        const x = fill === undefined ? c * rx + nx * o : c * rx * fill, z = fill === undefined ? s * rz + nz * o : s * rz * fill;
-        P.setXYZ(k, x, y, z); U.setXY(k, x / 14, z / 14); k++;
-      }
+      const [x, z, nx, nz] = track(rx, rz, i / SEG);
+      profile.forEach(([o, y], j) => { P.setXYZ(k, o === null ? 0 : x + nx * o, y, o === null ? 0 : z + nz * o); if (size) U.setXY(k, (i / SEG) * around, v[j] / size); else U.setXY(k, P.getX(k) / 7, P.getZ(k) / 7); k++; });
     }
-    P.needsUpdate = U.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere();
+    P.needsUpdate = U.needsUpdate = true; g.computeVertexNormals();
+    // the seam: both ends share a normal
+    const N = g.attributes.normal, n = profile.length; for (let j = 0; j < n; j++) { const e = SEG * n + j, a = [N.getX(j) + N.getX(e), N.getY(j) + N.getY(e), N.getZ(j) + N.getZ(e)], l = Math.hypot(...a) || 1; N.setXYZ(j, a[0] / l, a[1] / l, a[2] / l); N.setXYZ(e, a[0] / l, a[1] / l, a[2] / l); }
+    g.computeBoundingSphere();
   }
-  const feltG = ring([[0, 0, 1], [0, 0, 0]]);
-  const rimG = ring([[-0.02, -0.02], [0.02, 0.1], [0.1, 0.2], [0.24, 0.25], [0.5, 0.25], [0.64, 0.2], [0.72, 0.1], [0.72, -0.32], [0.62, -0.5], [0.3, -0.62], [0, -0.62]]);
-  const feltM = new T.MeshStandardMaterial({ color: 0x2742d6, map: nap, roughness: 0.96, envMapIntensity: 0.55 });
-  const rimM = new T.MeshStandardMaterial({ color: 0xd4d7de, metalness: 0.92, roughness: 0.3 });
-  const felt = new T.Mesh(feltG, feltM), rim = new T.Mesh(rimG, rimM);
-  felt.receiveShadow = rim.receiveShadow = rim.castShadow = true;
-  const floor = new T.Mesh(new T.PlaneGeometry(90, 90), new T.ShadowMaterial({ opacity: 0.2 }));
-  floor.rotation.x = -Math.PI / 2; floor.position.y = -1.5; floor.receiveShadow = true;
-  scene.add(felt, rim, floor);
+  const brass = new T.MeshStandardMaterial({ color: 0xd8a75c, metalness: 1, roughness: 0.26, envMapIntensity: 1.6 });
+  const wood = new T.MeshPhysicalMaterial({ map: tex("walnut", 1), roughness: 0.42, clearcoat: 0.7, clearcoatRoughness: 0.22 });
+  const hide = new T.MeshPhysicalMaterial({ map: tex("leather", 1), normalMap: tex("leather-normal"), color: 0xd9a27a, roughness: 0.5, clearcoat: 0.18, clearcoatRoughness: 0.45 });
+  const velvet = new T.MeshPhysicalMaterial({ map: tex("velvet", 1), normalMap: tex("velvet-normal"), color: 0x16285c, roughness: 0.95, sheen: 1, sheenColor: new T.Color(0x3d5fb8), sheenRoughness: 0.42, envMapIntensity: 0.5 });
+  const gold = new T.MeshStandardMaterial({ color: 0xc9a467, roughness: 0.8, envMapIntensity: 0.4 });
+  const RAIL = 1.72;   // cloth edge to the outside of the rail
+  const parts = [
+    [ring([[null, 0], [0, 0]], 0), velvet],
+    [ring([[-2.72, 0.006], [-2.65, 0.006]], 0), gold],
+    [ring([[0, -0.02], [0.01, 0.035], [0.07, 0.035], [0.08, 0]], 1), brass],
+    [ring([[0.07, 0.02], [0.1, 0.03], [0.62, 0.03], [0.66, 0.02]], 5), wood],
+    [ring([[0.65, 0], [0.66, 0.05], [0.71, 0.05], [0.72, 0]], 1), brass],
+    [ring([[0.72, -0.05], [0.7, 0.12], [0.74, 0.3], [0.84, 0.44], [1.0, 0.53], [1.2, 0.56], [1.4, 0.52], [1.56, 0.41], [1.67, 0.24], [1.72, 0.03], [1.69, -0.18], [1.6, -0.3]], 4.4), hide],
+    [ring([[1.6, -0.28], [1.62, -0.36], [1.62, -0.95], [1.5, -1.05], [0.6, -1.1]], 5), wood],
+  ].map(([g, m]) => { const mesh = new T.Mesh(g, m); mesh.receiveShadow = true; mesh.castShadow = m === hide || m === wood; scene.add(mesh); return g; });
+  // cream thread along the inside of the rail
+  const STITCH = 260, thread = new T.InstancedMesh(new T.BoxGeometry(0.12, 0.022, 0.03), new T.MeshStandardMaterial({ color: 0xf0dfc0, roughness: 0.8 }), STITCH);
+  thread.frustumCulled = false; scene.add(thread);
+  function sew(rx, rz) {
+    const M = new T.Matrix4(), q = new T.Quaternion(), one = new T.Vector3(1, 1, 1);
+    for (let i = 0; i < STITCH; i++) { const [x, z, nx, nz] = track(rx, rz, i / STITCH); q.setFromEuler(new T.Euler(0, Math.atan2(nx, nz), 0)); thread.setMatrixAt(i, M.compose(new T.Vector3(x + nx * 0.93, 0.505, z + nz * 0.93), q, one)); }
+    thread.instanceMatrix.needsUpdate = true;
+  }
+  // a dark floor that catches the edge of the lamp and fades out
+  const glow = document.createElement("canvas"); glow.width = glow.height = 256;
+  { const c = glow.getContext("2d"), g = c.createRadialGradient(128, 128, 20, 128, 128, 126); g.addColorStop(0, "#fff"); g.addColorStop(0.45, "#777"); g.addColorStop(1, "#000"); c.fillStyle = g; c.fillRect(0, 0, 256, 256); }
+  const floorTex = tex("walnut", 1); floorTex.repeat.set(5, 9);
+  const floor = new T.Mesh(new T.PlaneGeometry(64, 64), new T.MeshStandardMaterial({ map: floorTex, alphaMap: new T.CanvasTexture(glow), transparent: true, color: 0x4a3c36, roughness: 0.7, envMapIntensity: 0.25 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -5; floor.receiveShadow = true; scene.add(floor);
 
   /* ---- chips: one shape, one painted texture per value, drawn in bulk ---- */
   const chipG = (() => {
@@ -94,23 +130,29 @@ function start() {
   const isPale = (hex) => { const n = parseInt(hex.slice(1), 16); return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 190; };
   function paint(cv, color, label) {
     const c = cv.getContext("2d"), S = cv.width, F = S * 0.875, cx = S / 2, cy = F / 2, R = S * 0.47, pale = isPale(color);
-    const spot = pale ? "#1d2350" : "#fffdf8";
+    const spot = pale ? "#22305f" : "#f6eedd", cream = "#f7f0e0";
     c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = color; c.fillRect(0, 0, S, S);
     c.setTransform(1, 0, 0, 0.875, 0, 0); const y = cy / 0.875;
-    // edge spots, in line with the ones on the side
-    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; c.fillStyle = spot; c.beginPath(); c.arc(cx, y, R * 1.1, a - 0.16, a + 0.16); c.arc(cx, y, R * 0.79, a + 0.12, a - 0.12, true); c.fill(); }
-    c.strokeStyle = "rgba(0,0,0,.16)"; c.lineWidth = S * 0.006; c.beginPath(); c.arc(cx, y, R * 0.73, 0, 7); c.stroke();
-    c.fillStyle = "#fffdf8"; c.beginPath(); c.arc(cx, y, R * 0.6, 0, 7); c.fill();
-    c.strokeStyle = pale ? "#1d2350" : color; c.lineWidth = S * 0.012; c.beginPath(); c.arc(cx, y, R * 0.54, 0, 7); c.stroke();
+    // six edge spots, each a pair of bars, in line with the ones on the side
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; c.fillStyle = spot; for (const [f, t] of [[-0.17, 0.17]]) { c.beginPath(); c.arc(cx, y, R * 1.1, a + f, a + t); c.arc(cx, y, R * 0.8, a + t, a + f, true); c.fill(); } c.fillStyle = color; c.beginPath(); c.arc(cx, y, R * 1.1, a - 0.035, a + 0.035); c.arc(cx, y, R * 0.79, a + 0.035, a - 0.035, true); c.fill(); }
+    // moulded ring
+    c.strokeStyle = "rgba(0,0,0,.28)"; c.lineWidth = S * 0.007; c.beginPath(); c.arc(cx, y, R * 0.765, 0, 7); c.stroke();
+    c.strokeStyle = "rgba(255,255,255,.22)"; c.lineWidth = S * 0.005; c.beginPath(); c.arc(cx, y, R * 0.75, 0, 7); c.stroke();
+    c.fillStyle = cream; c.beginPath(); c.arc(cx, y, R * 0.6, 0, 7); c.fill();
+    c.strokeStyle = "#b98d4d"; c.lineWidth = S * 0.012; c.beginPath(); c.arc(cx, y, R * 0.595, 0, 7); c.stroke();
+    c.strokeStyle = pale ? "#22305f" : color; c.lineWidth = S * 0.02; c.beginPath(); c.arc(cx, y, R * 0.51, 0, 7); c.stroke();
     if (label) {
-      c.fillStyle = "#14183a"; c.textAlign = "center"; c.textBaseline = "middle";
-      let px = S * 0.25; do { c.font = `800 ${px}px "Red Hat Display", system-ui, sans-serif`; px -= S * 0.008; } while (c.measureText(label).width > R * 0.92);
+      c.fillStyle = "#1c1714"; c.textAlign = "center"; c.textBaseline = "middle";
+      let px = S * 0.22; do { c.font = `800 ${px}px "Red Hat Display", system-ui, sans-serif`; px -= S * 0.008; } while (c.measureText(label).width > R * 0.8);
       c.fillText(label, cx, y + px * 0.06);
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
     // the side strip, matching the spots above
     c.fillStyle = color; c.fillRect(0, S * 0.875, S, S * 0.125); c.fillStyle = spot;
-    for (let i = 0; i <= 8; i++) c.fillRect((i / 8 - 0.0255) * S, S * 0.875, S * 0.051, S * 0.125);
+    for (let i = 0; i <= 6; i++) c.fillRect((i / 6 - 0.027) * S, S * 0.875, S * 0.054, S * 0.125);
+    c.fillStyle = color; for (let i = 0; i <= 6; i++) c.fillRect((i / 6 - 0.0056) * S, S * 0.875, S * 0.0112, S * 0.125);
+    // clay speckle
+    for (let i = 0; i < 2600; i++) { c.fillStyle = i % 2 ? "rgba(0,0,0,.07)" : "rgba(255,255,255,.07)"; c.fillRect(Math.random() * S, Math.random() * S, 1.6, 1.6); }
   }
   const kinds = new Map();
   function kind(color, label) {
@@ -119,7 +161,7 @@ function start() {
     if (!k) {
       const cv = document.createElement("canvas"); cv.width = cv.height = 512; paint(cv, color, label);
       const map = new T.CanvasTexture(cv); map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8;
-      k = { id, color, label, cv, map, mat: new T.MeshStandardMaterial({ map, roughness: 0.5, envMapIntensity: 0.75 }), mesh: null, cap: 0 };
+      k = { id, color, label, cv, map, mat: new T.MeshStandardMaterial({ map, color: 0xccc6c1, roughness: 0.42, envMapIntensity: 0.9 }), mesh: null, cap: 0 };
       kinds.set(id, k);
     }
     return k;
@@ -149,24 +191,25 @@ function start() {
   const n0 = () => (spec.items || []).length;
   function plan() {
     const out = [], fit = []; anchors = {};
-    const wide = W / Hh; let elev = 0.8, pad = spec.pad || [0, 0, 0, 0];
+    const wide = W / Hh; let elev = 0.8, pad = (spec.pad || [0, 0, 0, 0]).slice();
+    if (W < innerWidth - 40) { pad[1] += 84; pad[3] += 24; }   // beside the controls, stay out of the fade
     const v = spec.view;
     if (v === "table") {
-      const n = Math.max(spec.seats.length, 1), base = Math.max(5.4, 2.4 + n * 0.42);
+      const n = Math.max(spec.seats.length, 1), base = Math.max(4.7, 2.7 + n * 0.3);
       const freeH = Math.max(120, Hh - pad[0] - pad[2]), ar = freeH / W;
       elev = ar > 0.9 ? 0.9 : 0.72;
-      const stretch = Math.min(1.5, Math.max(0.72, (ar / Math.sin(elev)) * 0.86));
-      ovalTo.rx = base * (stretch > 1 ? 1 : 1 + (1 - stretch) * 0.35); ovalTo.rz = ovalTo.rx * stretch;
+      const t = ar / Math.sin(elev);       // long side along the screen's long side, like a real table
+      ovalTo.rx = base * (t < 1 ? Math.min(1.7, 1 / t) : 1); ovalTo.rz = base * (t < 1 ? 1 : Math.min(1.6, t * 0.94));
       scaled(spec.seats).forEach((s, i) => {
-        const a = Math.PI / 2 + (i * 2 * Math.PI) / n, x = Math.cos(a) * (ovalTo.rx - 1.45), z = Math.sin(a) * (ovalTo.rz - 1.45);
+        const [ex, ez, nx, nz] = track(ovalTo.rx, ovalTo.rz, i / n), x = ex - nx * 1.3, z = ez - nz * 1.3;
         let top;
         if (s.stack && s.stack.length) top = tower(out, s.id, x, z, s.stack, i);
-        else { out.push({ kind: kind(s.color, s.mark), id: s.id + ":mark", owner: s.id, p: V(x, H / 2, z), e: [0, (a > Math.PI ? 0 : 0) + jit(i, 5) * 0.5, 0], layer: 0 }); top = H; }
+        else { out.push({ kind: kind(s.color, s.mark), id: s.id + ":mark", owner: s.id, p: V(x, H / 2, z), e: [0, jit(i, 5) * 0.5, 0], layer: 0 }); top = H; }
         anchors[s.id] = V(x, top + 0.25, z); fit.push(V(x, top + 1.5, z));
       });
-      for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2; fit.push(V(Math.cos(a) * (ovalTo.rx + 0.75), 0.1, Math.sin(a) * (ovalTo.rz + 0.75))); }
+      for (let i = 0; i < 32; i++) { const [x, z, nx, nz] = track(ovalTo.rx, ovalTo.rz, i / 32); fit.push(V(x + nx * RAIL, 0.4, z + nz * RAIL)); }
     } else {
-      ovalTo.rx = 9.5; ovalTo.rz = v === "faces" ? 5.2 : 7;
+      ovalTo.rx = 12; ovalTo.rz = v === "faces" ? 4.6 : 5.4;
       const items = spec.items || [], n = items.length;
       if (v === "faces") {            // chips turned to face you, to pick one
         elev = 0.62; const cols = wide > 1.5 || n < 3 ? n : 2, gap = 2.6;
@@ -201,7 +244,7 @@ function start() {
 
   /* ---- camera: finds the distance that fits the scene in the free part of the screen ---- */
   const view = { elev: 0.8, dist: 24, tx: 0, ty: 0, tz: 0, sx: 0, sy: 0 }, goal = { ...view };
-  let first = true;
+  let first = true, running = false;
   function place(v) {
     cam.position.set(v.tx, v.ty + Math.sin(v.elev) * v.dist, v.tz + Math.cos(v.elev) * v.dist);
     cam.lookAt(v.tx, v.ty, v.tz); cam.aspect = W / Hh;
@@ -327,34 +370,36 @@ function start() {
   });
 
   let raf = 0, last = 0;
+  // a device that can't keep up gets a softer picture rather than a stutter
+  let slow = 0, seen = 0;
+  function pace(ms) {
+    if (ms > 200) return;
+    seen++; if (ms > 30) slow++;
+    if (seen < 24) return;
+    if (slow > 14 && sharp > 1) { sharp = sharp > 1.5 ? 1.4 : 1; renderer.setPixelRatio(Math.min(sharp, devicePixelRatio || 1)); renderer.setSize(W, Hh, false); }
+    seen = slow = 0;
+  }
   function frame(t) {
-    raf = 0; const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
+    raf = 0; if (running) pace(t - last); const dt = running ? Math.min(0.3, (t - last) / 1000) : 0.016; last = t;
     let busy = step(now());
     const k = calm ? 1 : 1 - Math.exp(-dt * 4.6);
     for (const [o, g] of [[view, goal], [oval, ovalTo]]) for (const key2 in g) { const d = g[key2] - o[key2]; if (Math.abs(d) > 0.0008) { o[key2] += d * k; busy = true; } else o[key2] = g[key2]; }
-    if (oval.rx !== frame.rx || oval.rz !== frame.rz) { shape(feltG, oval.rx, oval.rz); shape(rimG, oval.rx, oval.rz); frame.rx = oval.rx; frame.rz = oval.rz; }
+    if (oval.rx !== frame.rx || oval.rz !== frame.rz) { parts.forEach((g) => shape(g, oval.rx, oval.rz)); sew(oval.rx, oval.rz); frame.rx = oval.rx; frame.rz = oval.rz; }
     place(view); pour(); renderer.render(scene, cam); labels();
-    if (busy) wake();
+    running = busy; if (busy) wake();
   }
   function wake() { if (!raf) { raf = requestAnimationFrame(frame); } }
 
-  function light() {
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    key.intensity = dark ? 1.9 : 2.3; scene.environmentIntensity = dark ? 0.6 : 1; sky.intensity = dark ? 0.25 : 0.5;
-    floor.material.opacity = dark ? 0.5 : 0.2; feltM.color.set(dark ? 0x2138bd : 0x2742d6); wake();
-  }
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", light); light();
-
   function size() {
     const r = host.getBoundingClientRect(); if (!r.width || !r.height) return;
-    W = r.width; Hh = r.height; renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(W, Hh, false);
+    W = r.width; Hh = r.height; renderer.setPixelRatio(Math.min(sharp, devicePixelRatio || 1)); renderer.setSize(W, Hh, false);
     if (spec) apply(); 
   }
   new ResizeObserver(size).observe(host);
   canvas.addEventListener("webglcontextrestored", wake);
 
   // app.js may have asked for a scene before this file arrived
-  const show = (s, fx) => { spec = s; const r = host.getBoundingClientRect(); if (Math.abs(r.height - Hh) > 1 || Math.abs(r.width - W) > 1) { W = r.width; Hh = r.height; renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(W, Hh, false); } apply(fx); };
+  const show = (s, fx) => { spec = s; const r = host.getBoundingClientRect(); if (Math.abs(r.height - Hh) > 1 || Math.abs(r.width - W) > 1) { W = r.width; Hh = r.height; renderer.setPixelRatio(Math.min(sharp, devicePixelRatio || 1)); renderer.setSize(W, Hh, false); } apply(fx); };
   size();
   window.ChipStage = { show, settled: () => !raf };
   if (window.chipScene) show(window.chipScene);

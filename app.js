@@ -326,7 +326,7 @@
       return { view: "rack", pad: [56, 0, 10, 0], items: chipBreakdown(state.buyIn, state.blinds).rows.slice().reverse().map((r) => ({ key: "d" + r.cents, color: r.color, label: blindLabel(r.cents), n: r.n })) };
     }
     if (state.stage === "table") {
-      const pad = tableTab !== "table" ? phone ? [150, 0, 30, 0] : [190, 0, 100, 0] : phone ? [150, 0, 112, 0] : [36, 0, 112, 0];
+      const pad = tableTab !== "table" ? phone ? [150, 0, 30, 0] : [190, 0, 100, 0] : phone ? [150, 0, 112, 0] : [36, 60, 112, 150];
       return { view: "table", pad, seats: state.players.map((p) => ({ ...mark(p), stack: seated(p) ? stackOf(boughtBy(p.id)) : null })) };
     }
     // counting: a tower becomes the counted stack once it is typed; when it all adds up they line up by result
@@ -1066,7 +1066,9 @@
   function bindPicker(m) {
     const amt = $("#amt", m);
     const bd = $("#bd", m);
-    const refresh = () => { if (bd) bd.innerHTML = breakdownHTML(parseFloat(amt.value), 0, true); };
+    const fit = () => { const n = Math.max(1, amt.value.length); amt.style.setProperty("--n", n); amt.parentElement.classList.toggle("long", n > 5); };
+    fit();
+    const refresh = () => { fit(); if (bd) bd.innerHTML = breakdownHTML(parseFloat(amt.value), 0, true); };
     amt.addEventListener("input", () => {
       refresh();
       m.querySelectorAll("[data-q]").forEach((x) => x.classList.toggle("primary", +x.dataset.q === +amt.value));
